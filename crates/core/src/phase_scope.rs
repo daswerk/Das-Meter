@@ -900,8 +900,8 @@ impl OverlayPass {
         let mut cut = self.cut.clone();
         // A column's phase needs the columns around it.
         let settled = reached.saturating_sub(self.reach());
-        for column in 0..settled {
-            cut.phase[column] = self.phase(column, reached);
+        for (column, phase) in cut.phase.iter_mut().enumerate().take(settled) {
+            *phase = self.phase(column, reached);
         }
         if let Some(last) = last {
             let rest = |now: &mut Vec<f32>, before: &Vec<f32>, from: usize| {
