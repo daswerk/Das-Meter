@@ -293,6 +293,52 @@ struct Shell {
     login_item: Option<bool>,
 }
 
+/// Room for a window's title bar and borders around its inner size, in
+/// logical pixels (Windows 11's title bar is about 31 at any scale).
+const FRAME_ALLOWANCE: [f32; 2] = [16.0, 40.0];
+/// The gap kept between a window and the display's usable edge.
+const SCREEN_MARGIN: f32 = 12.0;
+
+/// Where a menu of `size` right-clicked at `anchor` goes inside `usable`:
+/// below and right of the click, else above or left of it, and moved in
+/// where it still doesn't fit.
+fn fit_menu([x, y]: [f32; 2], [width, height]: [f32; 2], usable: Rect) -> [f32; 2] {
+    let x = if x + width <= usable.right() {
+        x
+    } else {
+        x - width
+    };
+    let y = if y + height <= usable.bottom() {
+        y
+    } else {
+        y - height
+    };
+    [
+        x.clamp(usable.x, (usable.right() - width).max(usable.x)),
+        y.clamp(usable.y, (usable.bottom() - height).max(usable.y)),
+    ]
+}
+
+/// The settings window's position and inner size: [`SETTINGS_SIZE`] where
+/// that fits inside `usable` with its title bar, else smaller, centred.
+fn settings_frame(usable: Rect) -> ([f32; 2], [f32; 2]) {
+    let room = |extent: f32, allowance: f32| extent - allowance - 2.0 * SCREEN_MARGIN;
+    let width = SETTINGS_SIZE
+        .0
+        .min(room(usable.width, FRAME_ALLOWANCE[0]))
+        .max(360.0);
+    let height = SETTINGS_SIZE
+        .1
+        .min(room(usable.height, FRAME_ALLOWANCE[1]))
+        .max(240.0);
+    let outer = [width + FRAME_ALLOWANCE[0], height + FRAME_ALLOWANCE[1]];
+    let at = [
+        usable.x + ((usable.width - outer[0]) / 2.0).max(0.0),
+        usable.y + ((usable.height - outer[1]) / 2.0).max(0.0),
+    ];
+    (at, [width, height])
+}
+
 fn logical(rect: Rect) -> (LogicalPosition<f64>, LogicalSize<f64>) {
     (
         LogicalPosition::new(f64::from(rect.x), f64::from(rect.y)),
@@ -649,10 +695,22 @@ impl Shell {
             }
         }
         if scene.settings_open && self.find(Role::Settings).is_none() {
-            let attributes = Window::default_attributes()
+            let mut attributes = Window::default_attributes()
                 .with_title("Das-Meter Settings")
-                .with_inner_size(LogicalSize::new(SETTINGS_SIZE.0, SETTINGS_SIZE.1))
                 .with_min_inner_size(LogicalSize::new(360.0, 240.0));
+            match self.usable_area() {
+                // As large as asked for, if it fits above the taskbar, and centred.
+                Some(usable) => {
+                    let (at, [width, height]) = settings_frame(usable);
+                    attributes = attributes
+                        .with_inner_size(LogicalSize::new(width, height))
+                        .with_position(LogicalPosition::new(f64::from(at[0]), f64::from(at[1])));
+                }
+                None => {
+                    attributes = attributes
+                        .with_inner_size(LogicalSize::new(SETTINGS_SIZE.0, SETTINGS_SIZE.1));
+                }
+            }
             self.open(event_loop, Role::Settings, attributes);
         }
         // The settings stay above a Bar or Window that floats on top.
@@ -956,23 +1014,29 @@ impl Shell {
 
     /// Where a menu of `size` opened at `anchor` goes: below and right of it,
     /// or above or left where the display ends.
-    fn menu_position(&self, [x, y]: [f32; 2], [width, height]: [f32; 2]) -> LogicalPosition<f64> {
-        let Some(usable) = self.core.display().map(|d| d.usable) else {
-            return LogicalPosition::new(f64::from(x), f64::from(y));
+    fn menu_position(&self, anchor: [f32; 2], size: [f32; 2]) -> LogicalPosition<f64> {
+        let [x, y] = match self.usable_area() {
+            Some(usable) => fit_menu(anchor, size, usable),
+            None => anchor,
         };
-        let x = if x + width <= usable.right() {
-            x
-        } else {
-            x - width
-        };
-        let y = if y + height <= usable.bottom() {
-            y
-        } else {
-            y - height
-        };
-        let x = x.clamp(usable.x, (usable.right() - width).max(usable.x));
-        let y = y.clamp(usable.y, (usable.bottom() - height).max(usable.y));
         LogicalPosition::new(f64::from(x), f64::from(y))
+    }
+
+    /// The part of the display the windows may use: the core's, else (if no
+    /// display was reported yet) the one a window of ours is on.
+    fn usable_area(&self) -> Option<Rect> {
+        if let Some(display) = self.core.display() {
+            return Some(display.usable);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.windows
+                .values()
+                .find_map(|app| app.window.current_monitor())
+                .map(|monitor| crate::screens::display(&monitor).usable)
+        }
+        #[cfg(target_os = "macos")]
+        None
     }
 
     /// Reads the themes, curves and targets folders into the core if they
@@ -1030,14 +1094,17 @@ impl Shell {
     }
 
     /// The display the Bar lives on, and the refresh rate the frames follow.
-    fn report_display(&mut self) {
+    fn report_display(&mut self, event_loop: &ActiveEventLoop) {
         let now = self.now();
         #[cfg(target_os = "macos")]
-        {
-            let screens = crate::macos::screens();
-            if !screens.is_empty() {
-                self.core.handle(Event::Screens(&screens), now);
-            }
+        let screens = {
+            let _ = event_loop;
+            crate::macos::screens()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let screens = crate::screens::screens(event_loop);
+        if !screens.is_empty() {
+            self.core.handle(Event::Screens(&screens), now);
         }
         // The Bar's display, else the main window's: the frame pacing follows it.
         let rate = [WindowKey::Bar, WindowKey::Main]
@@ -1383,12 +1450,12 @@ impl ApplicationHandler for Shell {
             Duration::ZERO,
         );
         self.save_presets();
-        self.report_display();
+        self.report_display(event_loop);
         // A first scene, so the Bar opens where it belongs.
         let now = self.now();
         self.core.decide(now);
         self.sync_windows(event_loop);
-        self.report_display();
+        self.report_display(event_loop);
         #[cfg(target_os = "macos")]
         if self.main_menu.is_none() {
             let wake = self.wake.clone();
@@ -1495,7 +1562,7 @@ impl ApplicationHandler for Shell {
             WindowEvent::Moved(_) => self.moved(id),
             WindowEvent::ScaleFactorChanged { .. } => {
                 app.window.request_redraw();
-                self.report_display();
+                self.report_display(event_loop);
             }
             WindowEvent::Focused(true) => {
                 app.had_focus = true;
@@ -1749,7 +1816,7 @@ impl ApplicationHandler for Shell {
         if now >= self.theme_scan_at {
             self.scan_themes(now);
             // Displays plugged in or out, or rearranged, since the last look.
-            self.report_display();
+            self.report_display(event_loop);
         }
         let pump_at = self.pump(now);
         // A/B waveforms read in the background.
@@ -2078,5 +2145,60 @@ impl FrameLog {
             ms(acquired),
             ms(presented)
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One display at 150 %: 1280×800 logical, the taskbar's 48 below the
+    /// usable 752 (the Windows hand test of #123).
+    const USABLE: Rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1280.0,
+        height: 752.0,
+    };
+
+    #[test]
+    fn a_menu_near_the_bottom_opens_above_the_click() {
+        let [x, y] = fit_menu([368.0, 727.0], [300.0, 640.0], USABLE);
+        assert_eq!(x, 368.0);
+        assert_eq!(y, 87.0);
+        assert!(y + 640.0 <= USABLE.bottom());
+    }
+
+    #[test]
+    fn a_menu_taller_than_the_room_above_and_below_is_moved_in() {
+        // Near the left edge, half-way down: neither below nor above fits.
+        let [x, y] = fit_menu([14.0, 368.0], [300.0, 640.0], USABLE);
+        assert_eq!(x, 14.0);
+        assert!(y >= 0.0 && y + 640.0 <= USABLE.bottom(), "y {y}");
+    }
+
+    #[test]
+    fn a_menu_near_the_right_edge_opens_left_of_the_click() {
+        let [x, _] = fit_menu([1200.0, 100.0], [300.0, 400.0], USABLE);
+        assert_eq!(x, 900.0);
+    }
+
+    #[test]
+    fn the_settings_window_fits_above_the_taskbar() {
+        let (at, [width, height]) = settings_frame(USABLE);
+        assert_eq!(width, SETTINGS_SIZE.0);
+        let bottom = at[1] + height + FRAME_ALLOWANCE[1];
+        assert!(
+            bottom <= USABLE.bottom() - SCREEN_MARGIN + 0.01,
+            "bottom {bottom}"
+        );
+        assert!(at[1] >= SCREEN_MARGIN - 0.01);
+        // A large display keeps the asked-for size.
+        let big = Rect {
+            width: 2560.0,
+            height: 1400.0,
+            ..USABLE
+        };
+        assert_eq!(settings_frame(big).1, [SETTINGS_SIZE.0, SETTINGS_SIZE.1]);
     }
 }

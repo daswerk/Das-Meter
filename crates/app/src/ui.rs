@@ -41,6 +41,15 @@ pub struct Actions {
     pub requests: Vec<Request>,
 }
 
+/// The button that shows a file in the system's file manager.
+const SHOW_IN_FOLDER: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
+} else {
+    "Show in Folder"
+};
+
 /// What the egui layer asks of the shell besides core events.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
@@ -3408,7 +3417,7 @@ fn preset_settings(ui: &mut egui::Ui, scene: &Scene, actions: &mut Actions) {
             if row.clicked() && !current {
                 actions.push(Event::SwitchPreset { index: i });
             }
-            if preset.broken && ui.small_button("Show in Finder").clicked() {
+            if preset.broken && ui.small_button(SHOW_IN_FOLDER).clicked() {
                 actions.requests.push(Request::ShowPresetInFolder {
                     file_name: preset.file_name.clone(),
                 });
@@ -3468,7 +3477,7 @@ fn preset_settings(ui: &mut egui::Ui, scene: &Scene, actions: &mut Actions) {
         {
             actions.push(Event::DeletePreset { index: current });
         }
-        if ui.button("Show in Finder").clicked() {
+        if ui.button(SHOW_IN_FOLDER).clicked() {
             actions.requests.push(Request::ShowPresetInFolder {
                 file_name: info.file_name.clone(),
             });
