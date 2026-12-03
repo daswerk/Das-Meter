@@ -11,25 +11,27 @@ pub fn screens(event_loop: &ActiveEventLoop) -> Vec<Screen> {
     let primary = event_loop.primary_monitor();
     event_loop
         .available_monitors()
-        .map(|monitor| {
-            let scale = monitor.scale_factor();
-            let position = monitor.position();
-            let size = monitor.size();
-            let frame = [
-                position.x,
-                position.y,
-                size.width as i32,
-                size.height as i32,
-            ];
-            let work = work_area(&monitor).unwrap_or(frame);
-            Screen {
-                display: logical(frame, work, scale),
-                fingerprint: None,
-                name: monitor.name().unwrap_or_default(),
-                main: primary.as_ref() == Some(&monitor),
-            }
+        .map(|monitor| Screen {
+            display: display(&monitor),
+            fingerprint: None,
+            name: monitor.name().unwrap_or_default(),
+            main: primary.as_ref() == Some(&monitor),
         })
         .collect()
+}
+
+/// One display's whole and usable area, in logical pixels.
+pub fn display(monitor: &MonitorHandle) -> Display {
+    let position = monitor.position();
+    let size = monitor.size();
+    let frame = [
+        position.x,
+        position.y,
+        size.width as i32,
+        size.height as i32,
+    ];
+    let work = work_area(monitor).unwrap_or(frame);
+    logical(frame, work, monitor.scale_factor())
 }
 
 /// A display's whole and usable area, from physical `[x, y, width, height]`.
