@@ -381,10 +381,13 @@ impl Resampler {
         while self.position + 2.0 < self.held.len() as f64 {
             let i = self.position.floor() as usize;
             let t = (self.position - i as f64) as f32;
-            for channel in 0..2 {
-                let p = |k: usize| self.held[k][channel];
-                out.push(hermite([p(i - 1), p(i), p(i + 1), p(i + 2)], t));
-            }
+            let frames = [
+                self.held[i - 1],
+                self.held[i],
+                self.held[i + 1],
+                self.held[i + 2],
+            ];
+            out.extend((0..2).map(|channel| hermite(frames.map(|f| f[channel]), t)));
             self.position += self.step;
         }
         // Keep the frame before the next position and everything after it.

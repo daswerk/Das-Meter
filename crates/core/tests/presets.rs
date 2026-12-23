@@ -274,32 +274,148 @@ fn a_deleted_built_in_isnt_copied_again() {
     assert_eq!(app.names(), left);
 }
 
+/// A Preset of one's own to change: the built-ins copy themselves instead.
+fn with_own_preset() -> App {
+    let mut app = App::first_launch();
+    app.send(Event::SavePresetAsNew);
+    app.flush();
+    app
+}
+const OWN_FILE: &str = "producing-top-bar-1-0-2.toml";
+
 #[test]
 fn changes_are_saved_after_a_pause_and_come_back_at_launch() {
-    let mut app = App::first_launch();
-    let before = app.disk.files[TOP_BAR_FILE].clone();
+    let mut app = with_own_preset();
+    let before = app.disk.files[OWN_FILE].clone();
     app.send(Event::SetEdge(Edge::Left));
     app.wait(AUTOSAVE_DELAY / 2);
-    assert_eq!(app.disk.files[TOP_BAR_FILE], before, "not before the pause");
+    assert_eq!(app.disk.files[OWN_FILE], before, "not before the pause");
     // Another change restarts the pause.
     app.send(Event::SetBarThickness(240.0));
     app.wait(AUTOSAVE_DELAY / 2 + Duration::from_millis(200));
-    assert_eq!(app.disk.files[TOP_BAR_FILE], before);
+    assert_eq!(app.disk.files[OWN_FILE], before);
     app.wait(AUTOSAVE_DELAY);
-    assert_ne!(
-        app.disk.files[TOP_BAR_FILE], before,
-        "saved after the pause"
-    );
+    assert_ne!(app.disk.files[OWN_FILE], before, "saved after the pause");
+    assert_eq!(app.names().len(), 4, "in place, not as another copy");
 
     // Everything comes back as it was: the last Preset, its layout and Meters.
-    app.send(Event::SwitchPreset { index: 1 });
-    app.send(Event::ClosePane { meter: 2 });
     let mut app = app.relaunch();
-    assert_eq!(app.current(), MIXING);
-    assert_eq!(app.scene().windows[0].meters.len(), 5);
-    app.send(Event::SwitchPreset { index: 0 });
+    assert_eq!(app.current(), format!("{TOP_BAR} (2)"));
     assert_eq!(app.edge(), Some(Edge::Left));
     assert_eq!(app.core.layout().thickness, 240.0);
+}
+
+#[test]
+fn changing_a_built_in_makes_a_new_preset() {
+    let mut app = App::first_launch();
+    let before = app.disk.files.clone();
+    app.send(Event::SwitchPreset { index: 1 });
+    app.send(Event::ClosePane { meter: 2 });
+    app.wait(AUTOSAVE_DELAY * 2);
+    let copy = format!("{MIXING} copy");
+    // Last in the list, so the others keep their shortcuts, and in use.
+    assert_eq!(app.names(), [TOP_BAR, MIXING, MASTERING, &copy]);
+    assert_eq!(app.current(), copy);
+    assert!(!app.scene().presets.list[3].built_in);
+    for (file, text) in &before {
+        assert_eq!(&app.disk.files[file], text, "{file} is as it came");
+    }
+    // Further changes go into the copy.
+    app.send(Event::ClosePane { meter: 3 });
+    let mut app = app.relaunch();
+    assert_eq!(app.names().len(), 4);
+    assert_eq!(app.current(), copy);
+    assert_eq!(app.scene().windows[0].meters.len(), 4);
+    app.send(Event::SwitchPreset { index: 1 });
+    assert_eq!(app.scene().windows[0].meters.len(), 6);
+    // Changed again: another one.
+    app.send(Event::ClosePane { meter: 2 });
+    app.wait(AUTOSAVE_DELAY * 2);
+    assert_eq!(app.current(), format!("{copy} (2)"));
+}
+
+#[test]
+fn changing_a_built_ins_theme_makes_a_new_preset() {
+    let mut app = App::first_launch();
+    let themes = app.scene().theme.themes;
+    let dark = themes.iter().position(|t| t.name == "Dark").unwrap();
+    app.send(Event::ChooseTheme { light: dark, dark });
+    app.wait(AUTOSAVE_DELAY * 2);
+    assert_eq!(app.current(), format!("{TOP_BAR} copy"));
+    app.send(Event::SwitchPreset { index: 0 });
+    assert_eq!(app.scene().theme.name, TOP_BAR);
+}
+
+#[test]
+fn a_change_before_switching_away_is_kept_in_a_copy() {
+    let mut app = App::first_launch();
+    app.send(Event::SetEdge(Edge::Left));
+    app.send(Event::PresetShortcut { number: 2 });
+    assert_eq!(app.current(), MIXING, "the shortcut means the same Preset");
+    app.send(Event::SwitchPreset { index: 3 });
+    assert_eq!(app.edge(), Some(Edge::Left));
+}
+
+#[test]
+fn opening_a_built_in_and_moving_its_window_makes_no_copy() {
+    let mut app = App::first_launch();
+    let frame = dasmeter_core::Rect {
+        x: 10.0,
+        y: 50.0,
+        width: 900.0,
+        height: 600.0,
+    };
+    for index in 0..3 {
+        app.send(Event::SwitchPreset { index });
+        app.send(Event::WindowMoved(frame));
+        // Changed and changed back is no change either.
+        app.send(Event::ShowOverFullscreen(true));
+        app.send(Event::ShowOverFullscreen(false));
+        app.wait(AUTOSAVE_DELAY * 2);
+    }
+    assert_eq!(app.names(), BUILT_INS);
+    // Where the window was put is kept.
+    let mut app = app.relaunch();
+    assert_eq!(app.current(), MASTERING);
+    assert_eq!(app.scene().windows[0].frame, Some(frame));
+}
+
+#[test]
+fn a_built_ins_pending_change_leaves_no_copy_where_it_isnt_wanted() {
+    // Reverted before it was saved.
+    let mut app = App::first_launch();
+    app.send(Event::SetEdge(Edge::Left));
+    app.send(Event::RevertPreset);
+    app.wait(AUTOSAVE_DELAY * 2);
+    assert_eq!(app.names(), BUILT_INS);
+    assert_eq!(app.edge(), Some(Edge::Top));
+    // Saved as new: that's the one copy.
+    app.send(Event::SetEdge(Edge::Left));
+    app.send(Event::SavePresetAsNew);
+    app.wait(AUTOSAVE_DELAY * 2);
+    assert_eq!(app.names().len(), 4);
+    assert_eq!(app.edge(), Some(Edge::Left));
+    // Renamed: the name is the copy's.
+    app.send(Event::SwitchPreset { index: 0 });
+    app.send(Event::SetEdge(Edge::Right));
+    app.send(Event::RenamePreset {
+        index: 0,
+        name: "Mine",
+    });
+    assert_eq!(app.current(), "Mine");
+    assert_eq!(app.names()[0], TOP_BAR);
+}
+
+#[test]
+fn the_built_ins_dont_open_on_top() {
+    let mut app = App::first_launch();
+    for index in 0..3 {
+        app.send(Event::SwitchPreset { index });
+        assert!(app.scene().windows.iter().all(|w| !w.on_top));
+        app.send(Event::SetMode(LayoutMode::Bar));
+        assert!(app.scene().windows.iter().all(|w| !w.on_top));
+        app.send(Event::RevertPreset);
+    }
 }
 
 #[test]
@@ -322,7 +438,7 @@ fn app_settings_live_in_settings_toml() {
 
 #[test]
 fn revert_goes_back_to_the_preset_as_opened() {
-    let mut app = App::first_launch();
+    let mut app = with_own_preset();
     assert!(!app.scene().presets.can_revert);
     app.send(Event::SetEdge(Edge::Left));
     app.wait(AUTOSAVE_DELAY * 2);
@@ -331,13 +447,13 @@ fn revert_goes_back_to_the_preset_as_opened() {
     assert_eq!(app.edge(), Some(Edge::Top));
     app.wait(AUTOSAVE_DELAY * 2);
     assert!(!app.scene().presets.can_revert);
-    let saved: PresetData = toml::from_str(&app.disk.files[TOP_BAR_FILE]).unwrap();
+    let saved: PresetData = toml::from_str(&app.disk.files[OWN_FILE]).unwrap();
     assert_eq!(saved.bar.edge, Edge::Top, "the reverted state is saved");
 
     // Revert only goes back to the last switch.
     app.send(Event::SetEdge(Edge::Bottom));
-    app.send(Event::SwitchPreset { index: 1 });
     app.send(Event::SwitchPreset { index: 0 });
+    app.send(Event::SwitchPreset { index: 1 });
     app.send(Event::RevertPreset);
     assert_eq!(app.edge(), Some(Edge::Bottom));
 }
@@ -412,14 +528,15 @@ fn a_broken_file_is_listed_but_never_opened_or_deleted() {
 
 #[test]
 fn reset_brings_a_built_in_back() {
-    let mut app = App::first_launch();
+    // Earlier versions saved changes into the built-in itself.
+    let mut disk = App::first_launch().disk;
+    let mut edited = PresetData::built_in(dasmeter_core::BuiltIn::MixingProducing1);
+    assert!(edited.window.close_pane(1));
+    edited.name = "My mix".to_owned();
+    disk.files.insert(MIXING_FILE.to_owned(), edited.to_toml());
+    let mut app = App::launch(disk);
     app.send(Event::SwitchPreset { index: 1 });
-    app.send(Event::ClosePane { meter: 1 });
-    app.send(Event::RenamePreset {
-        index: 1,
-        name: "My mix",
-    });
-    app.wait(AUTOSAVE_DELAY * 2);
+    assert_eq!(app.current(), "My mix");
     assert_eq!(app.scene().windows[0].meters.len(), 5);
     app.send(Event::ResetPreset { index: 1 });
     app.flush();
@@ -660,7 +777,7 @@ fn a_preset_with_a_large_send_plugin_id_reads_back() {
 
 #[test]
 fn a_file_saved_with_a_too_large_id_is_repaired_on_reading() {
-    let mut app = App::first_launch();
+    let mut app = with_own_preset();
     app.send(Event::SetListenTo(ListenTo::SendPlugins));
     let big = u64::MAX - 7;
     app.send(Event::SendPlugins(&[plugin(big, "Kick")]));
@@ -669,13 +786,41 @@ fn a_file_saved_with_a_too_large_id_is_repaired_on_reading() {
     // Earlier versions wrote the ID past TOML's integer range, which no
     // TOML reader accepts.
     let mut disk = app.disk.clone();
-    let text = disk.files[TOP_BAR_FILE].replace("id = -8", "id = 18446744073709551608");
+    let text = disk.files[OWN_FILE].replace("id = -8", "id = 18446744073709551608");
     assert!(text.contains("18446744073709551608"), "{text}");
-    disk.files.insert(TOP_BAR_FILE.into(), text);
+    disk.files.insert(OWN_FILE.into(), text);
 
     let mut app = App::launch(disk);
     app.send(Event::SendPlugins(&[plugin(big, "Kick")]));
     let scene = app.scene();
     assert!(scene.presets.list.iter().all(|p| !p.broken));
     assert_eq!(scene.windows[0].meters[0].picked, Some(big));
+}
+
+#[test]
+fn float_on_top_from_before_is_turned_off_once() {
+    // As 0.1.1 left it: a built-in and a Preset of the user's, both with the
+    // Bar on top because that was the default.
+    let mut disk = App::first_launch().relaunch().disk;
+    let own = PresetData {
+        name: "Mine".into(),
+        ..PresetData::default()
+    };
+    disk.files.insert("mine.toml".into(), own.to_toml());
+    for text in disk.files.values_mut() {
+        *text = text.replace("NormalWindow", "FloatOnTop");
+    }
+    let settings = disk.settings.take().unwrap();
+    assert!(settings.contains("float_turned_off = true"));
+    disk.settings = Some(settings.replace("float_turned_off = true\n", ""));
+
+    let mut app = App::launch(disk);
+    assert!(app.scene().windows.iter().all(|w| !w.on_top));
+    for (name, text) in &app.disk.files {
+        assert!(!text.contains("FloatOnTop"), "{name}");
+    }
+    // Turned on by the user, it stays on.
+    app.send(Event::ToggleOnTop);
+    let mut app = app.relaunch();
+    assert!(app.scene().windows[0].on_top);
 }

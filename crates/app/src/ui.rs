@@ -41,6 +41,15 @@ pub struct Actions {
     pub requests: Vec<Request>,
 }
 
+/// The button that shows a file in the system's file manager.
+const SHOW_IN_FOLDER: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
+} else {
+    "Show in Folder"
+};
+
 /// What the egui layer asks of the shell besides core events.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
@@ -1620,6 +1629,10 @@ fn spectrogram_basic(ui: &mut egui::Ui, s: &mut SpectrogramMeterSettings) -> boo
     changed |= ui
         .add(Toggle::new(&mut s.show_scale, "Frequency scale"))
         .changed();
+    changed |= ui
+        .add(Toggle::new(&mut s.show_cursor, "Mouse readout"))
+        .on_hover_text("A line under the mouse, with its frequency and note")
+        .changed();
     changed
 }
 
@@ -2191,25 +2204,40 @@ fn pane_item(ui: &mut egui::Ui, scene: &Scene, meter: usize, actions: &mut Actio
     });
     add_meter_item(ui, scene, meter, actions);
     let panes = scene.windows.first().map_or(0, |w| w.meters.len());
+    ui.horizontal(|ui| {
+        pop_out_button(ui, panes > 1, meter, actions);
+        if ui
+            .add_enabled(panes > 1, egui::Button::new("Remove Meter"))
+            .clicked()
+        {
+            actions.push(Event::ClosePane { meter });
+        }
+    });
+}
+
+/// "Pop out", for a Meter that isn't the last in its window.
+fn pop_out_button(ui: &mut egui::Ui, enabled: bool, meter: usize, actions: &mut Actions) {
     if ui
-        .add_enabled(panes > 1, egui::Button::new("Remove Meter"))
+        .add_enabled(enabled, egui::Button::new("Pop out"))
+        .on_hover_text("Show this Meter in a window of its own")
+        .on_disabled_hover_text("The last Meter stays")
         .clicked()
     {
-        actions.push(Event::ClosePane { meter });
+        actions.push(Event::PopOut { meter });
     }
 }
 
 /// Where a Meter sits: Pop out or Dock back, and a Pop-out's Always on top.
 fn placement_item(ui: &mut egui::Ui, scene: &Scene, meter: usize, actions: &mut Actions) {
-    if scene.mode == LayoutMode::Window {
-        pane_item(ui, scene, meter, actions);
-        return;
-    }
-    kind_item(ui, scene, meter, actions);
     let pop_out = scene
         .windows
         .iter()
         .find(|w| w.key == WindowKey::PopOut(meter));
+    if pop_out.is_none() && scene.mode == LayoutMode::Window {
+        pane_item(ui, scene, meter, actions);
+        return;
+    }
+    kind_item(ui, scene, meter, actions);
     match pop_out {
         Some(window) => {
             let mut on_top = window.on_top;
@@ -2228,12 +2256,7 @@ fn placement_item(ui: &mut egui::Ui, scene: &Scene, meter: usize, actions: &mut 
                 .map_or(0, |w| w.meters.len());
             add_meter_item(ui, scene, meter, actions);
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(in_bar > 1, egui::Button::new("Pop out"))
-                    .clicked()
-                {
-                    actions.push(Event::PopOut { meter });
-                }
+                pop_out_button(ui, in_bar > 1, meter, actions);
                 if ui
                     .add_enabled(in_bar > 1, egui::Button::new("Remove from Bar"))
                     .clicked()
@@ -3408,7 +3431,7 @@ fn preset_settings(ui: &mut egui::Ui, scene: &Scene, actions: &mut Actions) {
             if row.clicked() && !current {
                 actions.push(Event::SwitchPreset { index: i });
             }
-            if preset.broken && ui.small_button("Show in Finder").clicked() {
+            if preset.broken && ui.small_button(SHOW_IN_FOLDER).clicked() {
                 actions.requests.push(Request::ShowPresetInFolder {
                     file_name: preset.file_name.clone(),
                 });
@@ -3468,7 +3491,7 @@ fn preset_settings(ui: &mut egui::Ui, scene: &Scene, actions: &mut Actions) {
         {
             actions.push(Event::DeletePreset { index: current });
         }
-        if ui.button("Show in Finder").clicked() {
+        if ui.button(SHOW_IN_FOLDER).clicked() {
             actions.requests.push(Request::ShowPresetInFolder {
                 file_name: info.file_name.clone(),
             });
@@ -3618,7 +3641,7 @@ fn sidebar_contents(ui: &mut egui::Ui, scene: &Scene, actions: &mut Actions) {
                                 meter_settings(ui, scene, meter_scene, actions);
                             }
                         }
-                        Page::Kind(kind) => unused_kind(ui, scene, &meters, kind, actions),
+                        Page::Kind(kind) => unused_kind(ui, scene, kind, actions),
                     }
                 });
         });
@@ -3638,20 +3661,17 @@ fn page_key(page: Page) -> usize {
 
 /// A kind of Meter no Meter shows: Add puts one after the last Meter, and
 /// its default settings show, greyed, for what it offers.
-fn unused_kind(
-    ui: &mut egui::Ui,
-    scene: &Scene,
-    meters: &[&MeterScene],
-    kind: MeterKind,
-    actions: &mut Actions,
-) {
+fn unused_kind(ui: &mut egui::Ui, scene: &Scene, kind: MeterKind, actions: &mut Actions) {
     ui.label(RichText::new(format!("{} isn't added.", kind_label(kind))).weak());
-    let last = meters.iter().map(|m| m.meter).max();
-    let added = scene.mode == LayoutMode::Window
-        || scene.windows.iter().any(|w| {
-            w.key == WindowKey::Bar && last.is_some_and(|l| w.meters.iter().any(|m| m.meter == l))
-        });
-    if let Some(meter) = last.filter(|_| added)
+    // Next to the last one in the Bar or the window: a Pop-out holds just one.
+    let last = scene
+        .windows
+        .iter()
+        .filter(|w| matches!(w.key, WindowKey::Bar | WindowKey::Main))
+        .flat_map(|w| &w.meters)
+        .map(|m| m.meter)
+        .max();
+    if let Some(meter) = last
         && ui.button(format!("Add {}", kind_label(kind))).clicked()
     {
         actions.push(Event::AddMeter { meter, kind });

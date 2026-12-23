@@ -5,7 +5,7 @@
 //! it, the box being dragged to zoom into, and the zoom window showing that
 //! box larger and finer, with the pitch under the pointer.
 
-use dasmeter_analysis::{Spectrum, SpectrumStyle, note_name};
+use dasmeter_analysis::{Note, Spectrum, SpectrumStyle, note_name};
 use dasmeter_core::scene::ReferenceScene;
 use dasmeter_core::{
     Colour, CursorReadout, Role, SpectrumMeterSettings, SpectrumOverlay, SpectrumZoom,
@@ -26,7 +26,7 @@ pub struct Marks<'a> {
 }
 
 /// About how wide `text` is in the monospace labels at `size`, in px.
-fn text_width(c: &Canvas, text: &str, size: f32) -> f32 {
+pub(super) fn text_width(c: &Canvas, text: &str, size: f32) -> f32 {
     c.px(size * 0.6) * text.chars().count() as f32
 }
 
@@ -173,11 +173,7 @@ fn held_marks(
         c.shapes.rounded_rect(dot.inset(-c.px(1.0)), size, panel);
         c.shapes.rounded_rect(dot, size / 2.0, dot_colour);
         let label = if Some(i) == nearest {
-            let mut label = hertz(peak.frequency);
-            if let Some(note) = peak.note {
-                label += &format!("  {note} {:+.0}¢", note.cents);
-            }
-            label + &format!("  {level:.1} dB")
+            pitch_label(peak.frequency, peak.note) + &format!("  {level:.1} dB")
         } else {
             peak.note
                 .map_or_else(|| hertz(peak.frequency), |n| n.to_string())
@@ -410,6 +406,15 @@ pub(super) fn hertz(frequency: f32) -> String {
     } else {
         format!("{:.2} kHz", frequency / 1_000.0)
     }
+}
+
+/// "440 Hz  A4 +0¢": a frequency and its nearest note.
+pub(super) fn pitch_label(frequency: f32, note: Option<Note>) -> String {
+    let mut label = hertz(frequency);
+    if let Some(note) = note {
+        label += &format!("  {note} {:+.0}¢", note.cents);
+    }
+    label
 }
 
 /// Grid marks across a zoomed frequency range: 1-2-5 per decade over a wide
@@ -934,14 +939,7 @@ fn marker(c: &mut Canvas, area: Area, at: &CursorReadout, line_colour: Colour, r
         ..area
     };
     c.shapes.rect(line, line_colour);
-    let mut readout = if at.frequency < 1_000.0 {
-        format!("{:.0} Hz", at.frequency)
-    } else {
-        format!("{:.2} kHz", at.frequency / 1_000.0)
-    };
-    if let Some(note) = at.note {
-        readout += &format!("  {note} {:+.0}¢", note.cents);
-    }
+    let readout = pitch_label(at.frequency, at.note);
     // Right of the line, else left of it, else against whichever edge it would cross.
     let width = text_width(c, &readout, 11.0);
     let right = x + c.px(4.0);

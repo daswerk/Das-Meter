@@ -235,11 +235,94 @@ fn the_bar_is_capped_and_frames_are_kept_inside_the_display() {
     let mut app = App::with(&[laptop()]);
     app.send(Event::SetBarThickness(2_000.0));
     assert!((app.frame(WindowKey::Bar).height - 982.0 / 3.0).abs() < 0.01);
-    // A Pop-out dragged half off the screen is shown inside it.
+    // A Pop-out left half off the screen is shown inside it once the
+    // displays change.
     app.pop_out_at(rect(1400.0, 800.0, 600.0, 400.0));
+    app.send(Event::Screens(&[laptop(), dell(1512.0, 7)]));
     let frame = app.frame(SPECTRUM);
     assert!(
         frame.right() <= 1512.0 && frame.bottom() <= 912.0,
         "{frame:?}"
     );
+}
+
+#[test]
+fn a_pop_out_on_the_main_display_stays_there_while_its_window_is_elsewhere() {
+    let mut app = App::with(&[laptop(), dell(1512.0, 7)]);
+    let on_laptop = rect(300.0, 200.0, 600.0, 400.0);
+
+    // Window mode's window on the Dell, its Pop-out on the laptop.
+    app.send(Event::SetMode(LayoutMode::Window));
+    app.send(Event::WindowMoved(rect(1800.0, 100.0, 1000.0, 700.0)));
+    app.pop_out_at(on_laptop);
+    assert_eq!(app.frame(SPECTRUM), on_laptop);
+    // Unplugged, the window comes to the laptop; the Pop-out was there all along.
+    app.send(Event::Screens(&[laptop()]));
+    assert_eq!(app.frame(SPECTRUM), on_laptop);
+}
+
+#[test]
+fn a_window_mode_pop_out_comes_back_with_its_display() {
+    let mut app = App::with(&[laptop(), dell(1512.0, 7)]);
+    app.send(Event::SetMode(LayoutMode::Window));
+    app.send(Event::WindowMoved(rect(100.0, 100.0, 1000.0, 700.0)));
+    let on_dell = rect(1812.0, 200.0, 600.0, 400.0);
+    app.pop_out_at(on_dell);
+    app.send(Event::Screens(&[laptop()]));
+    assert_eq!(app.frame(SPECTRUM), rect(300.0, 200.0, 600.0, 400.0));
+    app.send(Event::Screens(&[laptop(), dell(1512.0, 7)]));
+    assert_eq!(app.frame(SPECTRUM), on_dell);
+}
+
+#[test]
+fn a_dragged_window_goes_where_the_user_puts_it() {
+    let mut app = App::with(&[laptop(), dell(1512.0, 7)]);
+    app.send(Event::SetMode(LayoutMode::Window));
+    app.pop_out_at(rect(300.0, 200.0, 600.0, 400.0));
+    // Across the edge between two displays, and off the bottom of one: every
+    // step of the drag stays where it is.
+    for x in [900.0, 1100.0, 1300.0, 1500.0, 1700.0] {
+        let window = rect(x, 100.0, 1000.0, 700.0);
+        app.send(Event::WindowMoved(window));
+        assert_eq!(app.frame(WindowKey::Main), window);
+        let pop_out = rect(x, 850.0, 600.0, 400.0);
+        app.send(Event::PopOutMoved {
+            meter: 1,
+            frame: pop_out,
+        });
+        assert_eq!(app.frame(SPECTRUM), pop_out);
+    }
+}
+
+#[test]
+fn a_moved_dock_leaves_a_dragged_window_alone() {
+    let mut app = App::with(&[laptop()]);
+    app.send(Event::SetMode(LayoutMode::Window));
+    let window = rect(-300.0, 500.0, 1000.0, 700.0);
+    app.send(Event::WindowMoved(window));
+    let mut no_dock = laptop();
+    no_dock.display.usable.height = 949.0;
+    app.send(Event::Screens(&[no_dock]));
+    assert_eq!(app.frame(WindowKey::Main), window);
+}
+
+#[test]
+fn the_bar_can_be_dragged_to_another_display_and_back() {
+    let mut app = App::with(&[laptop(), dell(1512.0, 7)]);
+    app.send(Event::MoveBar { to: [200.0, 400.0] });
+    assert!(app.frame(WindowKey::Bar).x < 1512.0);
+    app.send(Event::MoveBar {
+        to: [1700.0, 400.0],
+    });
+    let bar = app.frame(WindowKey::Bar);
+    assert!(bar.x >= 1512.0, "on the Dell: {bar:?}");
+    // It's remembered with that monitor.
+    app.send(Event::Screens(&[laptop()]));
+    assert_eq!(app.scene().missing_displays, ["DELL U2720Q"]);
+    app.send(Event::Screens(&[laptop(), dell(1512.0, 7)]));
+    assert_eq!(app.frame(WindowKey::Bar), bar);
+    app.send(Event::MoveBar {
+        to: [-1400.0, 400.0],
+    });
+    assert!(app.frame(WindowKey::Bar).x < 1512.0, "back on the laptop");
 }

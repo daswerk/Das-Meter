@@ -430,9 +430,11 @@ impl MeterRenderer {
                     lag,
                     selecting,
                     zoom,
+                    pointer,
                     ..
                 } => spectrogram::draw(
                     &mut c,
+                    crate::painter::whole_area(meter.frame, area, scale * styling.gap),
                     inner,
                     settings,
                     columns,
@@ -440,6 +442,7 @@ impl MeterRenderer {
                     *lag,
                     *selecting,
                     zoom.as_ref(),
+                    *pointer,
                 ),
                 MeterView::PhaseScope { settings, scope } => {
                     phase_scope::draw(&mut c, inner, settings, scope)

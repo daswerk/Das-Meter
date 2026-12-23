@@ -1,7 +1,7 @@
 //! Window mode: one ordinary window split into panes like a tiling editor,
 //! one Meter per pane, as a split tree.
 
-use crate::layout::Rect;
+use crate::layout::{PopOut, Rect};
 use crate::scene::Frame;
 
 /// How a split divides its area.
@@ -89,21 +89,34 @@ impl Node {
     }
 
     /// Each pane's Meter and frame, and each split's divider, inside `area`.
-    pub fn place(&self, area: Frame) -> (Vec<(usize, Frame)>, Vec<Divider>) {
+    /// Panes of `hidden` Meters are left out, their siblings filling their space.
+    pub fn place(&self, area: Frame, hidden: &[usize]) -> (Vec<(usize, Frame)>, Vec<Divider>) {
         let mut panes = Vec::new();
         let mut dividers = Vec::new();
-        self.place_into(area, SplitId::ROOT, &mut panes, &mut dividers);
+        self.place_into(area, SplitId::ROOT, hidden, &mut panes, &mut dividers);
         (panes, dividers)
+    }
+
+    /// Whether any pane is left without the `hidden` Meters'.
+    fn shows_any(&self, hidden: &[usize]) -> bool {
+        match self {
+            Node::Pane(meter) => !hidden.contains(meter),
+            Node::Split { first, second, .. } => {
+                first.shows_any(hidden) || second.shows_any(hidden)
+            }
+        }
     }
 
     fn place_into(
         &self,
         area: Frame,
         id: SplitId,
+        hidden: &[usize],
         panes: &mut Vec<(usize, Frame)>,
         dividers: &mut Vec<Divider>,
     ) {
         match self {
+            Node::Pane(meter) if hidden.contains(meter) => {}
             Node::Pane(meter) => panes.push((*meter, area)),
             Node::Split {
                 direction,
@@ -111,6 +124,14 @@ impl Node {
                 first,
                 second,
             } => {
+                if !first.shows_any(hidden) {
+                    second.place_into(area, id.child(true), hidden, panes, dividers);
+                    return;
+                }
+                if !second.shows_any(hidden) {
+                    first.place_into(area, id.child(false), hidden, panes, dividers);
+                    return;
+                }
                 let (a, b) = match direction {
                     Direction::SideBySide => (
                         Frame {
@@ -141,8 +162,8 @@ impl Node {
                     area,
                     ratio: *ratio,
                 });
-                first.place_into(a, id.child(false), panes, dividers);
-                second.place_into(b, id.child(true), panes, dividers);
+                first.place_into(a, id.child(false), hidden, panes, dividers);
+                second.place_into(b, id.child(true), hidden, panes, dividers);
             }
         }
     }
@@ -264,7 +285,11 @@ pub struct WindowLayout {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<crate::displays::DisplayRef>,
     pub on_top: bool,
+    /// Every Meter of the layout. A popped-out one keeps its pane here,
+    /// unseen, so docking back puts it right where it was.
     pub tree: Node,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pop_outs: Vec<PopOut>,
 }
 
 impl WindowLayout {
@@ -283,6 +308,65 @@ impl WindowLayout {
             display: None,
             on_top: false,
             tree: Node::split(Direction::Stacked, 0.5, Node::Pane(1), below),
+            pop_outs: Vec::new(),
+        }
+    }
+
+    fn popped_out(&self) -> Vec<usize> {
+        self.pop_outs.iter().map(|p| p.meter).collect()
+    }
+
+    /// Each pane in the window with its Meter and frame, and the dividers.
+    pub fn place(&self, area: Frame) -> (Vec<(usize, Frame)>, Vec<Divider>) {
+        self.tree.place(area, &self.popped_out())
+    }
+
+    /// Whether `meter` has a pane in the window itself.
+    pub fn in_window(&self, meter: usize) -> bool {
+        self.tree.meters().contains(&meter) && !self.popped_out().contains(&meter)
+    }
+
+    /// Whether `meter` can leave the window: it's in it, and not alone.
+    fn can_leave(&self, meter: usize) -> bool {
+        let mut hidden = self.popped_out();
+        hidden.push(meter);
+        self.in_window(meter) && self.tree.shows_any(&hidden)
+    }
+
+    /// Takes `meter` out of the window into a Pop-out at `frame`. The window
+    /// keeps at least one Meter.
+    pub fn pop_out(&mut self, meter: usize, frame: Rect) -> bool {
+        if !self.can_leave(meter) {
+            return false;
+        }
+        self.pop_outs.push(PopOut::new(meter, frame));
+        true
+    }
+
+    /// Puts a Pop-out's Meter back into its pane.
+    pub fn dock_back(&mut self, meter: usize) -> bool {
+        let before = self.pop_outs.len();
+        self.pop_outs.retain(|p| p.meter != meter);
+        self.pop_outs.len() != before
+    }
+
+    /// Closes the pane showing `meter`. The window keeps at least one.
+    pub fn close_pane(&mut self, meter: usize) -> bool {
+        self.can_leave(meter) && self.tree.close_pane(meter)
+    }
+
+    /// Drops Pop-outs that have no pane or are listed twice, and all of them
+    /// if they'd leave the window empty.
+    pub fn sanitise(&mut self) {
+        let meters = self.tree.meters();
+        let mut seen = Vec::new();
+        self.pop_outs.retain(|p| {
+            let keep = meters.contains(&p.meter) && !seen.contains(&p.meter);
+            seen.push(p.meter);
+            keep
+        });
+        if !self.tree.shows_any(&self.popped_out()) {
+            self.pop_outs.clear();
         }
     }
 }

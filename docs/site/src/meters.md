@@ -172,8 +172,10 @@ or **Add Meter ▸ Cepstrum**.
 The Spectrum over time: frequency from the bottom up, time scrolling to the
 left with the newest audio at the right edge, and louder shown brighter, in
 the Theme's Spectrum colours up to its text colour. Settings: **Span** (5, 10,
-20 or 30 s), **Frequency scale**, and in the settings panel the FFT size,
-window, slope and the frequency and level ranges.
+20 or 30 s), **Frequency scale**, **Mouse readout**, and in the settings panel
+the FFT size, window, slope and the frequency and level ranges.
+**Mouse readout** (on by default) draws a line under the mouse with its
+frequency and note, in the zoom window too.
 Drag a box over it to zoom into the box's frequencies: a zoom window opens in
 the other half of the Meter at the finest frequency resolution, scrolling three
 times slower so the detail shows. Its × closes it.

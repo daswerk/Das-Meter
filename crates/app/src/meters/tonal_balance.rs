@@ -272,7 +272,15 @@ pub fn draw(
             (false, true) => "Play something, then pick a Target above or teach one in the menu",
             (false, false) => "Play something, then pick or teach a Target in the menu",
         };
-        c.text(text, plot.x, plot.y + c.px(4.0), 11.0, dim, Align::Left);
+        // Wrapped to the plot, so a long hint isn't cut off at the edge.
+        let line_height = c.px(15.0) * c.styling.text_scale;
+        for (i, line) in wrap(text, plot.width, |s| text_width(c, s, 11.0))
+            .iter()
+            .enumerate()
+        {
+            let y = plot.y + c.px(4.0) + i as f32 * line_height;
+            c.text(line, plot.x, y, 11.0, dim, Align::Left);
+        }
         return;
     }
     if broad {
@@ -283,6 +291,26 @@ pub fn draw(
     if roomy {
         readout_line(c, readouts, &drawn);
     }
+}
+
+/// About how wide `text` is at `size` (the labels are monospace).
+fn text_width(c: &Canvas, text: &str, size: f32) -> f32 {
+    0.6 * c.px(size) * c.styling.text_scale * text.chars().count() as f32
+}
+
+/// `text` in lines no wider than `width`, broken between words.
+fn wrap(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if measure(&format!("{line} {word}")) <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
 }
 
 /// The Target's name and key (or what's missing), the mix's key, and
@@ -854,5 +882,19 @@ fn readout_line(c: &mut Canvas, area: Area, drawn: &Drawn) {
         }
         c.text(&text, x, y, 10.0, colour, Align::Left);
         x += width + c.px(16.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap;
+
+    #[test]
+    fn a_long_hint_wraps_between_words() {
+        let width = |s: &str| s.chars().count() as f32;
+        let lines = wrap("Play something, then pick a Target", 16.0, width);
+        assert_eq!(lines, ["Play something,", "then pick a", "Target"]);
+        assert!(lines.iter().all(|l| width(l) <= 16.0));
+        assert_eq!(wrap("short", 100.0, width), ["short"]);
     }
 }

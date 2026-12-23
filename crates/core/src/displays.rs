@@ -107,12 +107,16 @@ pub fn screen_at(frame: Rect, screens: &[Screen]) -> Option<usize> {
 /// `frame` (relative to a display's top-left) placed on `display`, inside
 /// its usable area.
 pub fn place(frame: Rect, display: &Display) -> Rect {
+    absolute(frame, display).clamped_to(display.usable)
+}
+
+/// `frame` (relative to a display's top-left) on screen, wherever that is.
+pub fn absolute(frame: Rect, display: &Display) -> Rect {
     Rect {
         x: display.frame.x + frame.x,
         y: display.frame.y + frame.y,
         ..frame
     }
-    .clamped_to(display.usable)
 }
 
 /// An on-screen `frame` relative to `display`'s top-left.

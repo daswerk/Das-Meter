@@ -84,25 +84,18 @@ impl Edge {
 }
 
 /// How the Bar sits with other windows: the Bar's screen button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ScreenMode {
     /// Windows only: an AppBar, so maximised windows make room.
     ReserveSpace,
     /// Floats over other windows.
     FloatOnTop,
-    /// An ordinary window.
+    /// An ordinary window. The default: staying on top is the user's choice.
+    #[default]
     NormalWindow,
 }
 
 impl ScreenMode {
-    /// The Bar's default on this platform.
-    pub fn default_for(platform: Platform) -> ScreenMode {
-        match platform {
-            Platform::Windows => ScreenMode::ReserveSpace,
-            Platform::MacOs => ScreenMode::FloatOnTop,
-        }
-    }
-
     /// What one press of the screen button switches to. macOS can't reserve
     /// screen space, so it only toggles Float on top and Normal window.
     pub fn next(self, platform: Platform) -> ScreenMode {
@@ -140,7 +133,7 @@ pub enum WindowKey {
 /// How the Meters are laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum LayoutMode {
-    /// A strip docked to a screen edge, with Pop-outs. The default.
+    /// A strip docked to a screen edge. The default.
     #[default]
     Bar,
     /// One ordinary window split into panes.
@@ -168,7 +161,7 @@ pub const POP_OUT_SIZE: (f32, f32) = (480.0, 320.0);
 /// The smallest Pop-out.
 pub const MIN_POP_OUT: (f32, f32) = (160.0, 120.0);
 
-/// A Meter in its own window.
+/// A Meter in its own window, taken out of the Bar or of Window mode's window.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PopOut {
     pub meter: usize,
@@ -178,6 +171,18 @@ pub struct PopOut {
     /// The display it was placed on; `None` for the main display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<DisplayRef>,
+}
+
+impl PopOut {
+    /// On the main display, not on top.
+    pub fn new(meter: usize, frame: Rect) -> PopOut {
+        PopOut {
+            meter,
+            frame,
+            on_top: false,
+            display: None,
+        }
+    }
 }
 
 /// Bar mode's layout.
@@ -209,13 +214,13 @@ pub struct BarLayout {
 
 impl BarLayout {
     /// All `count` Meters in the Bar with equal shares, at the bottom edge.
-    pub fn new(count: usize, platform: Platform) -> BarLayout {
+    pub fn new(count: usize) -> BarLayout {
         let share = 1.0 / count.max(1) as f32;
         BarLayout {
             edge: Edge::Bottom,
             thickness: DEFAULT_THICKNESS,
             span: (0.0, 1.0),
-            screen: ScreenMode::default_for(platform),
+            screen: ScreenMode::default(),
             show_over_fullscreen: false,
             meters: (0..count).map(|meter| (meter, share)).collect(),
             pop_outs: Vec::new(),
@@ -420,12 +425,7 @@ impl BarLayout {
         }
         self.meters.remove(index);
         self.normalise();
-        self.pop_outs.push(PopOut {
-            meter,
-            frame,
-            on_top: false,
-            display: None,
-        });
+        self.pop_outs.push(PopOut::new(meter, frame));
         true
     }
 
@@ -481,9 +481,5 @@ impl BarLayout {
         self.meters.remove(index);
         self.normalise();
         true
-    }
-
-    pub fn pop_out_mut(&mut self, meter: usize) -> Option<&mut PopOut> {
-        self.pop_outs.iter_mut().find(|p| p.meter == meter)
     }
 }
