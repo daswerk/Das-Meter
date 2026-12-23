@@ -84,25 +84,18 @@ impl Edge {
 }
 
 /// How the Bar sits with other windows: the Bar's screen button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ScreenMode {
     /// Windows only: an AppBar, so maximised windows make room.
     ReserveSpace,
     /// Floats over other windows.
     FloatOnTop,
-    /// An ordinary window.
+    /// An ordinary window. The default: staying on top is the user's choice.
+    #[default]
     NormalWindow,
 }
 
 impl ScreenMode {
-    /// The Bar's default on this platform.
-    pub fn default_for(platform: Platform) -> ScreenMode {
-        match platform {
-            Platform::Windows => ScreenMode::ReserveSpace,
-            Platform::MacOs => ScreenMode::FloatOnTop,
-        }
-    }
-
     /// What one press of the screen button switches to. macOS can't reserve
     /// screen space, so it only toggles Float on top and Normal window.
     pub fn next(self, platform: Platform) -> ScreenMode {
@@ -221,13 +214,13 @@ pub struct BarLayout {
 
 impl BarLayout {
     /// All `count` Meters in the Bar with equal shares, at the bottom edge.
-    pub fn new(count: usize, platform: Platform) -> BarLayout {
+    pub fn new(count: usize) -> BarLayout {
         let share = 1.0 / count.max(1) as f32;
         BarLayout {
             edge: Edge::Bottom,
             thickness: DEFAULT_THICKNESS,
             span: (0.0, 1.0),
-            screen: ScreenMode::default_for(platform),
+            screen: ScreenMode::default(),
             show_over_fullscreen: false,
             meters: (0..count).map(|meter| (meter, share)).collect(),
             pop_outs: Vec::new(),

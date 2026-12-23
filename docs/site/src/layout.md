@@ -18,7 +18,8 @@ side you right-clicked: the menu names that side (**Add Meter on the left**).
 **Change Meter** swaps the Meter you right-clicked for another kind, and
 **Remove from Bar** takes one out.
 
-- **Float on Top** (**Window ▸ Float on Top**) keeps it above other windows.
+- **Float on Top** (**Window ▸ Float on Top**) keeps it above other windows. Off until you turn
+  it on.
 - **Reserve space** (Windows) makes other windows make room for the Bar.
   macOS has no such thing, so there the Bar floats.
 

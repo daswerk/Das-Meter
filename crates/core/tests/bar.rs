@@ -279,14 +279,14 @@ fn a_pop_out_takes_clicks_and_menus_for_its_meter() {
 fn the_screen_button_on_macos_skips_reserve_space() {
     let mut app = App::mac();
     let bar = app.bar();
+    assert_eq!(bar.screen, Some(ScreenMode::NormalWindow));
+    assert!(!bar.on_top, "not on top unless asked");
+    app.send(Event::CycleScreenMode);
+    let bar = app.bar();
     assert_eq!(bar.screen, Some(ScreenMode::FloatOnTop));
     assert!(bar.on_top && !bar.reserve_space);
     app.send(Event::CycleScreenMode);
-    let bar = app.bar();
-    assert_eq!(bar.screen, Some(ScreenMode::NormalWindow));
-    assert!(!bar.on_top);
-    app.send(Event::CycleScreenMode);
-    assert_eq!(app.bar().screen, Some(ScreenMode::FloatOnTop));
+    assert_eq!(app.bar().screen, Some(ScreenMode::NormalWindow));
 }
 
 #[test]
@@ -301,10 +301,10 @@ fn the_screen_button_on_windows_cycles_all_three() {
     assert_eq!(
         seen,
         [
+            (ScreenMode::NormalWindow, false, false),
             (ScreenMode::ReserveSpace, true, true),
             (ScreenMode::FloatOnTop, true, false),
             (ScreenMode::NormalWindow, false, false),
-            (ScreenMode::ReserveSpace, true, true),
         ]
     );
 }
@@ -428,6 +428,7 @@ fn the_bar_can_be_moved_anywhere_and_docks_again() {
         end: BarEnd::End,
         at: 800.0,
     });
+    app.send(Event::CycleScreenMode);
     let docked = app.bar().frame.unwrap();
     assert!(app.bar().reserve_space);
 

@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{BarLayout, LayoutMode, Platform};
+use crate::layout::{BarLayout, LayoutMode};
 use crate::meters::MeterSettings;
 use crate::panes::{Node, WindowLayout};
 use crate::settings::DEFAULT_FRAME_RATE_CAP;
@@ -176,7 +176,7 @@ impl Default for PresetData {
             mode: LayoutMode::Bar,
             listen_to: ListenTo::SystemCapture,
             theme: ThemeRef::default(),
-            bar: BarLayout::new(meters.len(), Platform::current()),
+            bar: BarLayout::new(meters.len()),
             window: WindowLayout::mixing(),
             meters,
         }
@@ -617,12 +617,51 @@ impl Presets {
         )
     }
 
-    /// Saves `data` over the current Preset if it changed (never over a
-    /// read-only one). Returns whether it wrote.
-    pub fn save_current(&mut self, data: PresetData) -> bool {
+    /// The Preset just opened, as the app put it into effect: what changes
+    /// are measured from.
+    pub fn opened_as(&mut self, data: PresetData) {
+        if let Some(opened) = &mut self.opened {
+            *opened = PresetData {
+                name: std::mem::take(&mut opened.name),
+                built_in: opened.built_in,
+                ..data
+            };
+        }
+    }
+
+    /// Whether the current Preset is a built-in: changes go into a copy.
+    pub fn current_built_in(&self) -> bool {
+        self.current
+            .and_then(|i| self.entries[i].data())
+            .is_some_and(|d| d.built_in.is_some())
+    }
+
+    /// Saves `data` over the current Preset if it changed, never over a
+    /// read-only one. A built-in stays as it was: only where its window sits
+    /// is kept in it, and any other change becomes a new Preset, "<name>
+    /// copy" at the end of the list, which is in use from then on. Returns
+    /// whether it saved.
+    pub fn save_current(&mut self, mut data: PresetData) -> bool {
         let Some(i) = self.current else { return false };
         if self.read_only(i) {
             return false;
+        }
+        if self.current_built_in() {
+            let place = |to: &mut PresetData| {
+                to.window.frame = data.window.frame;
+                to.window.display.clone_from(&data.window.display);
+            };
+            let mut unchanged = self.opened.clone().unwrap_or_default();
+            place(&mut unchanged);
+            let mut placed = self.entries[i].data().cloned().unwrap_or_default();
+            place(&mut placed);
+            data.name.clone_from(&unchanged.name);
+            data.built_in = unchanged.built_in;
+            if data != unchanged {
+                self.save_as_copy(data);
+                return true;
+            }
+            data = placed;
         }
         let entry = &mut self.entries[i];
         let State::Ok { data: saved, .. } = &mut entry.state else {
@@ -647,6 +686,22 @@ impl Presets {
             contents,
         });
         true
+    }
+
+    /// A changed built-in as a Preset of its own, in use from now on. Listed
+    /// last, so the others keep their places and shortcuts. Revert still
+    /// goes back to how the built-in was opened.
+    fn save_as_copy(&mut self, data: PresetData) {
+        let name = format!("{} copy", data.name);
+        let at = self.add(PresetData { name, ..data }, None);
+        let name = data_name(&self.entries[at]);
+        self.current = Some(at);
+        if let Some(opened) = &mut self.opened {
+            opened.name = name;
+            opened.built_in = None;
+        }
+        self.settings.last_preset = Some(self.entries[at].file.clone());
+        self.save_settings();
     }
 
     /// Switches to the Preset at `index`. The caller saves the current one first.

@@ -611,7 +611,7 @@ impl AppCore {
                     tree: Node::Pane(0),
                 }
             },
-            layout: BarLayout::new(meters.len(), platform),
+            layout: BarLayout::new(meters.len()),
             display: None,
             screens: Vec::new(),
             listen_to: ListenTo::SystemCapture,
@@ -668,7 +668,6 @@ impl AppCore {
     /// The same core as if it ran on `platform`, for what the screen button offers.
     pub fn on_platform(mut self, platform: Platform) -> AppCore {
         self.platform = platform;
-        self.layout.screen = ScreenMode::default_for(platform);
         self
     }
 
@@ -1067,6 +1066,7 @@ impl AppCore {
                 self.clamp_frame_rate_cap();
                 if let Some(data) = open {
                     self.apply(data, now);
+                    self.presets.opened_as(self.current_data());
                     self.history.reset(self.snapshot());
                 }
                 self.changed = true;
@@ -1238,8 +1238,25 @@ impl AppCore {
     }
 
     fn handle_preset(&mut self, event: Event, now: Duration) {
-        // Whatever is pending goes into the current Preset first.
-        self.save_now();
+        // Whatever is pending goes into the current Preset first; not when it's
+        // about to be undone, or on a built-in saved elsewhere anyway, where
+        // it would leave a copy nobody asked for.
+        let before = self.presets.current_index();
+        let built_in = self.presets.current_built_in();
+        let dropped = match event {
+            Event::RevertPreset => true,
+            Event::SavePresetAsNew => built_in,
+            Event::ResetPreset { index } | Event::DeletePreset { index } => {
+                built_in && Some(index) == before
+            }
+            _ => false,
+        };
+        if dropped {
+            self.save_after = None;
+            self.touched = false;
+        } else {
+            self.save_now();
+        }
         let open = match event {
             Event::SwitchPreset { index } => self.presets.switch(index),
             Event::PresetShortcut { number } => self.presets.shortcut(number),
@@ -1253,6 +1270,11 @@ impl AppCore {
                 None
             }
             Event::RenamePreset { index, name } => {
+                // The one in use, even if it just became a copy.
+                let index = match self.presets.current_index() {
+                    Some(current) if Some(index) == before => current,
+                    _ => index,
+                };
                 self.presets.rename(index, name);
                 None
             }
@@ -1267,6 +1289,7 @@ impl AppCore {
         };
         if let Some(data) = open {
             self.apply(data, now);
+            self.presets.opened_as(self.current_data());
             self.history.reset(self.snapshot());
             // Reverting saves the opened state back.
             if matches!(event, Event::RevertPreset) {

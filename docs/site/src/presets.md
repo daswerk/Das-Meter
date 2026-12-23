@@ -4,11 +4,17 @@ A **Preset** is a saved setup: which Meters you see, how they're arranged, their
 settings and their Theme. Changes save on their own a moment after you make
 them; **Revert Preset** goes back to how the Preset was when you opened it.
 
+The built-in Presets stay as they came. Change one, its layout, a Meter or its
+Theme, and your version becomes a new Preset, "<name> copy", at the end of the
+list; you carry on in that one. Only where the window sits is remembered in
+the built-in itself.
+
 - Switch Presets from the **Presets** menu, or with **⌘1–⌘9** (Ctrl on
   Windows) for the first nine.
 - **Save as New Preset** keeps the current setup under a new name.
-- The built-in Presets can be reset to how they came. Each comes with its
-  own Theme, of the same name:
+- **Reset to built-in** brings back a built-in you changed with an earlier
+  version, which saved changes in place. Each comes with its own Theme, of the
+  same name:
   - **Producing Top-Bar 1.0**: a Bar along the top edge with Waveform,
     Spectrogram, Stereometer and a Mid/Side Spectrum.
   - **Mixing/Producing 1.0**: Spectrum and Stereo Bands on top; Waveform,
