@@ -502,3 +502,14 @@ fn a_pop_out_of_a_window_on_top_is_on_top_too() {
     app.send(Event::PopOut { meter: SPECTRUM });
     assert!(app.scene().windows[1].on_top, "else it opens hidden");
 }
+
+#[test]
+fn pop_outs_go_on_top_and_off_with_their_window() {
+    let mut app = App::window_mode();
+    app.send(Event::PopOut { meter: SPECTRUM });
+    assert!(app.scene().windows.iter().all(|w| !w.on_top));
+    app.send(Event::ToggleOnTop);
+    assert!(app.scene().windows.iter().all(|w| w.on_top));
+    app.send(Event::ToggleOnTop);
+    assert!(app.scene().windows.iter().all(|w| !w.on_top));
+}

@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{BarLayout, LayoutMode};
+use crate::layout::{BarLayout, LayoutMode, ScreenMode};
 use crate::meters::MeterSettings;
 use crate::panes::{Node, WindowLayout};
 use crate::settings::DEFAULT_FRAME_RATE_CAP;
@@ -357,6 +357,9 @@ pub struct FirstLaunch {
     pub listening_started: bool,
     pub send_plugin_note_shown: bool,
     pub virtual_desktop_tip_shown: bool,
+    /// Presets from 0.1.1 and before had Float on Top on without anyone
+    /// asking for it; it was turned off in them once.
+    pub float_turned_off: bool,
 }
 
 /// An opt-in global hotkey for a Preset. None are assigned by default.
@@ -535,6 +538,7 @@ impl Presets {
         } else if self.settings.first_launch.built_ins_version < BUILT_INS_VERSION {
             self.add_later_built_ins();
         }
+        self.turn_float_off_once();
         self.sort();
         let last = self.settings.last_preset.clone();
         let index = last
@@ -554,6 +558,41 @@ impl Presets {
                 .then_with(|| a.file.cmp(&b.file))
         });
         self.settings.order = self.entries.iter().map(|e| e.file.clone()).collect();
+    }
+
+    /// Up to 0.1.1 every Preset's Bar floated on top by default, which is
+    /// saved in each. Turns that off, once: from then on it's the user's
+    /// choice. A Window only floats if someone chose it, so that stays,
+    /// except in the built-ins, which are as they came.
+    fn turn_float_off_once(&mut self) {
+        if self.settings.first_launch.float_turned_off {
+            return;
+        }
+        self.settings.first_launch.float_turned_off = true;
+        for entry in &mut self.entries {
+            let State::Ok {
+                data,
+                read_only: false,
+            } = &mut entry.state
+            else {
+                continue;
+            };
+            let bar = data.bar.screen == ScreenMode::FloatOnTop;
+            let window = data.built_in.is_some() && data.window.on_top;
+            if !bar && !window {
+                continue;
+            }
+            if bar {
+                data.bar.screen = ScreenMode::NormalWindow;
+            }
+            if window {
+                data.window.on_top = false;
+            }
+            self.ops.push(PresetOp::Write {
+                file_name: entry.file.clone(),
+                contents: data.to_toml(),
+            });
+        }
     }
 
     /// For an install from before these built-ins: copies them in once, at

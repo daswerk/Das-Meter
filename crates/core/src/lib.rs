@@ -536,6 +536,10 @@ pub struct AppCore {
     display: Option<Display>,
     /// Every display, as the shell last reported them.
     screens: Vec<Screen>,
+    /// Windows the user put where they are: they stay there, even part-way
+    /// off a display, as any window can. The others (just opened, or their
+    /// display changed) are kept inside theirs.
+    loose: Vec<WindowKey>,
     note_until: Option<Duration>,
     note: Note,
     /// When the current stretch of silence began, if it's silent now.
@@ -614,6 +618,7 @@ impl AppCore {
             layout: BarLayout::new(meters.len()),
             display: None,
             screens: Vec::new(),
+            loose: Vec::new(),
             listen_to: ListenTo::SystemCapture,
             capture: Capture::Starting,
             send_plugins: Vec::new(),
@@ -755,8 +760,25 @@ impl AppCore {
             .map(|s| s.display)
             .or_else(|| self.main_display());
         match display {
-            Some(display) => displays::place(pop_out.frame, &display),
+            Some(display) => self.put(WindowKey::PopOut(pop_out.meter), pop_out.frame, &display),
             None => pop_out.frame,
+        }
+    }
+
+    /// A window's saved `frame` on `display`: inside it, unless the user put
+    /// the window there.
+    fn put(&self, key: WindowKey, frame: Rect, display: &Display) -> Rect {
+        if self.loose.contains(&key) {
+            displays::absolute(frame, display)
+        } else {
+            displays::place(frame, display)
+        }
+    }
+
+    /// The user moved or resized the window `key`.
+    fn set_loose(&mut self, key: WindowKey) {
+        if !self.loose.contains(&key) {
+            self.loose.push(key);
         }
     }
 
@@ -768,7 +790,7 @@ impl AppCore {
             .map(|s| s.display)
             .or_else(|| self.main_display());
         Some(match display {
-            Some(display) => displays::place(frame, &display),
+            Some(display) => self.put(WindowKey::Main, frame, &display),
             None => frame,
         })
     }
@@ -1065,6 +1087,7 @@ impl AppCore {
                 self.app.check_for_updates = stored.check_for_updates;
                 self.clamp_frame_rate_cap();
                 if let Some(data) = open {
+                    self.loose.clear();
                     self.apply(data, now);
                     self.presets.opened_as(self.current_data());
                     self.history.reset(self.snapshot());
@@ -1288,6 +1311,10 @@ impl AppCore {
             _ => None,
         };
         if let Some(data) = open {
+            // Saved as new, its windows are where they were.
+            if !matches!(event, Event::SavePresetAsNew) {
+                self.loose.clear();
+            }
             self.apply(data, now);
             self.presets.opened_as(self.current_data());
             self.history.reset(self.snapshot());
@@ -1850,7 +1877,26 @@ impl AppCore {
                 let Some(display) = self.bar_display() else {
                     return;
                 };
-                if !self.layout.move_to(to, &display) {
+                if to.iter().any(|v| !v.is_finite()) {
+                    return;
+                }
+                // Dragged more than half-way onto another display, it's there.
+                let dragged = Rect {
+                    x: to[0],
+                    y: to[1],
+                    ..self.layout.frame_on(&display)
+                };
+                let there = displays::screen_at(dragged, &self.screens)
+                    .map(|i| &self.screens[i])
+                    .filter(|screen| screen.display.frame != display.frame)
+                    .map(|screen| (screen.display, screen.main))
+                    .map(|(display, main)| (display, main, self.anchor(dragged).1))
+                    // A display the OS doesn't identify can't be saved.
+                    .filter(|(_, main, reference)| *main || reference.is_some());
+                if let Some((display, _, reference)) = there {
+                    self.layout.display = reference;
+                    self.layout.move_to(to, &display);
+                } else if !self.layout.move_to(to, &display) {
                     return;
                 }
             }
@@ -1896,6 +1942,7 @@ impl AppCore {
                 if !popped {
                     return;
                 }
+                self.loose.retain(|key| *key != WindowKey::PopOut(meter));
                 // Out of a window that's on top, it would open hidden behind it.
                 let on_top = self.mode == LayoutMode::Window && self.window.on_top;
                 if let Some(pop_out) = self.pop_out_mut(meter) {
@@ -1926,6 +1973,7 @@ impl AppCore {
                     height: frame.height.max(min_h),
                     ..frame
                 };
+                self.set_loose(WindowKey::PopOut(meter));
                 // Last touch wins: wherever the user puts it is its place now.
                 let (frame, display) = self.anchor(frame);
                 let Some(pop_out) = self.pop_out_mut(meter) else {
@@ -1949,6 +1997,7 @@ impl AppCore {
                     return;
                 }
                 self.mode = mode;
+                self.loose.clear();
                 self.menu = None;
             }
             Event::SplitPane { meter, direction } => {
@@ -2045,9 +2094,17 @@ impl AppCore {
             }
             Event::ToggleOnTop => match self.mode {
                 LayoutMode::Bar => self.layout.screen = self.layout.screen.next(self.platform),
-                LayoutMode::Window => self.window.on_top = !self.window.on_top,
+                // Its Pop-outs go along, else they'd be hidden behind it.
+                LayoutMode::Window => {
+                    let on_top = !self.window.on_top;
+                    self.window.on_top = on_top;
+                    for pop_out in &mut self.window.pop_outs {
+                        pop_out.on_top = on_top;
+                    }
+                }
             },
             Event::WindowMoved(frame) => {
+                self.set_loose(WindowKey::Main);
                 let (frame, display) = self.anchor(frame);
                 if self.window.frame == Some(frame) && self.window.display == display {
                     return;
@@ -2375,6 +2432,20 @@ impl AppCore {
             Event::Screens(screens) => {
                 if self.screens == screens {
                     return;
+                }
+                // Plugged in, unplugged or rearranged: every window goes where
+                // it can be seen. (A Dock or taskbar that moved isn't that.)
+                let same = |a: &Screen, b: &Screen| {
+                    a.display.frame == b.display.frame
+                        && a.fingerprint == b.fingerprint
+                        && a.main == b.main
+                };
+                if self.screens.len() != screens.len()
+                    || !screens
+                        .iter()
+                        .all(|s| self.screens.iter().any(|old| same(old, s)))
+                {
+                    self.loose.clear();
                 }
                 self.screens = screens.to_vec();
                 self.display = self.main_display();

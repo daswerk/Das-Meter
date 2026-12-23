@@ -170,6 +170,10 @@ struct AppWindow {
     /// The frame last put on the window from the scene, so a move the window
     /// reports back isn't sent to the core as the user's.
     placed: Option<Rect>,
+    /// The frame the user last gave the window, as the core was told. While
+    /// the scene has it there, the window is left alone: it may already be
+    /// further along in the same drag.
+    reported: Option<Rect>,
     on_top: Option<bool>,
     over_fullscreen: Option<bool>,
     occluded: bool,
@@ -533,6 +537,7 @@ impl Shell {
                 painter,
                 surface,
                 placed: None,
+                reported: None,
                 on_top: None,
                 over_fullscreen: None,
                 occluded: false,
@@ -578,12 +583,36 @@ impl Shell {
         }
     }
 
+    /// Puts the Pop-outs back in front of the Bar or Window, which may be
+    /// large enough to hide them, without giving them the keyboard. They
+    /// stay normal windows: other apps' windows still go in front of them.
+    fn raise_pop_outs(&self) {
+        let pop_outs = self
+            .windows
+            .values()
+            .filter(|w| matches!(w.role, Role::Meters(WindowKey::PopOut(_))))
+            .filter(|w| w.on_top != Some(true))
+            .map(|w| &*w.window);
+        #[cfg(target_os = "macos")]
+        crate::macos::order_front(pop_outs);
+        // Through the topmost level and back puts a window in front without
+        // activating it.
+        #[cfg(windows)]
+        for window in pop_outs {
+            window.set_window_level(WindowLevel::AlwaysOnTop);
+            window.set_window_level(WindowLevel::Normal);
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        drop(pop_outs);
+    }
+
     /// Makes the OS windows match the scene: opens, places and closes them.
     fn sync_windows(&mut self, event_loop: &ActiveEventLoop) {
         let Some(scene) = self.core.scene().cloned() else {
             return;
         };
         // Meter windows.
+        let mut lowered = false;
         for window_scene in &scene.windows {
             let role = Role::Meters(window_scene.key);
             if self.find(role).is_none() {
@@ -592,11 +621,14 @@ impl Shell {
             let Some(id) = self.find(role) else { continue };
             let app = self.windows.get_mut(&id).expect("found");
             if let Some(frame) = window_scene.frame {
-                let current = app.frame();
-                if app.placed != Some(frame) && current.is_none_or(|c| !close(c, frame)) {
-                    let (position, size) = logical(frame);
-                    app.window.set_outer_position(position);
-                    let _ = app.window.request_inner_size(size);
+                if app.reported.is_none_or(|r| !close(r, frame)) {
+                    app.reported = None;
+                    let current = app.frame();
+                    if app.placed != Some(frame) && current.is_none_or(|c| !close(c, frame)) {
+                        let (position, size) = logical(frame);
+                        app.window.set_outer_position(position);
+                        let _ = app.window.request_inner_size(size);
+                    }
                 }
                 app.placed = Some(frame);
             }
@@ -606,6 +638,8 @@ impl Shell {
                 } else {
                     WindowLevel::Normal
                 });
+                lowered |= app.on_top == Some(true)
+                    && matches!(window_scene.key, WindowKey::Bar | WindowKey::Main);
                 app.on_top = Some(window_scene.on_top);
             }
             if app.over_fullscreen != Some(window_scene.over_fullscreen) {
@@ -617,6 +651,11 @@ impl Shell {
                 app.window.set_title(&window_scene.title);
                 app.title.clone_from(&window_scene.title);
             }
+        }
+        // No longer floating, the Bar or Window lands in front of the normal
+        // windows.
+        if lowered {
+            self.raise_pop_outs();
         }
         // The Dock icon follows Show in Dock, and goes while a window shows
         // over fullscreen apps (the menu bar icon stays).
@@ -1566,16 +1605,21 @@ impl ApplicationHandler for Shell {
             }
             WindowEvent::Focused(true) => {
                 app.had_focus = true;
-                // Back in Das-Meter through the Bar or a Pop-out: its other
-                // windows come forward too (the Bar floats, so clicking it
-                // doesn't bring them on its own).
+                // Back in Das-Meter through a window that floats on top: its
+                // normal ones come forward too, from behind other apps.
                 #[cfg(target_os = "macos")]
-                if matches!(role, Role::Meters(_)) {
-                    for other in self.windows.values() {
-                        if other.window.id() != id && other.role != Role::Menu {
-                            crate::macos::order_front(&other.window);
-                        }
-                    }
+                if matches!(role, Role::Meters(_)) && app.on_top == Some(true) {
+                    crate::macos::order_front(
+                        self.windows
+                            .values()
+                            .filter(|w| w.role != Role::Menu && w.on_top == Some(false))
+                            .map(|w| &*w.window),
+                    );
+                }
+                // The Bar or Window never hides its Pop-outs. A Pop-out comes
+                // forward alone: raising the others would hide it.
+                if matches!(role, Role::Meters(WindowKey::Bar | WindowKey::Main)) {
+                    self.raise_pop_outs();
                 }
             }
             // Clicking anywhere else closes the menu.
@@ -1743,9 +1787,7 @@ impl ApplicationHandler for Shell {
                     }
                     crate::main_menu::Command::ShowWindows => {
                         crate::macos::activate();
-                        for app in self.windows.values() {
-                            crate::macos::order_front(&app.window);
-                        }
+                        crate::macos::order_front(self.windows.values().map(|w| &*w.window));
                     }
                     crate::main_menu::Command::Uninstall => {
                         if crate::maintenance::uninstall() {
@@ -2088,7 +2130,11 @@ impl Shell {
             return;
         };
         let Some(frame) = app.frame() else { return };
-        if app.placed.is_some_and(|placed| close(placed, frame)) {
+        if app
+            .reported
+            .or(app.placed)
+            .is_some_and(|known| close(known, frame))
+        {
             return;
         }
         let event = match app.role {
@@ -2096,6 +2142,9 @@ impl Shell {
             Role::Meters(WindowKey::Main) => Event::WindowMoved(frame),
             _ => return,
         };
+        if let Some(app) = self.windows.get_mut(&id) {
+            app.reported = Some(frame);
+        }
         let now = self.now();
         self.core.handle(event, now);
     }

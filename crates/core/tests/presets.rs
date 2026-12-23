@@ -796,3 +796,31 @@ fn a_file_saved_with_a_too_large_id_is_repaired_on_reading() {
     assert!(scene.presets.list.iter().all(|p| !p.broken));
     assert_eq!(scene.windows[0].meters[0].picked, Some(big));
 }
+
+#[test]
+fn float_on_top_from_before_is_turned_off_once() {
+    // As 0.1.1 left it: a built-in and a Preset of the user's, both with the
+    // Bar on top because that was the default.
+    let mut disk = App::first_launch().relaunch().disk;
+    let own = PresetData {
+        name: "Mine".into(),
+        ..PresetData::default()
+    };
+    disk.files.insert("mine.toml".into(), own.to_toml());
+    for text in disk.files.values_mut() {
+        *text = text.replace("NormalWindow", "FloatOnTop");
+    }
+    let settings = disk.settings.take().unwrap();
+    assert!(settings.contains("float_turned_off = true"));
+    disk.settings = Some(settings.replace("float_turned_off = true\n", ""));
+
+    let mut app = App::launch(disk);
+    assert!(app.scene().windows.iter().all(|w| !w.on_top));
+    for (name, text) in &app.disk.files {
+        assert!(!text.contains("FloatOnTop"), "{name}");
+    }
+    // Turned on by the user, it stays on.
+    app.send(Event::ToggleOnTop);
+    let mut app = app.relaunch();
+    assert!(app.scene().windows[0].on_top);
+}

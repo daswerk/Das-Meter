@@ -89,7 +89,7 @@ impl MainMenu {
         let send_plugins = CheckMenuItem::new("Send Plugins", true, false, None);
         let help = MenuItem::new("Das-Meter Help", true, None);
         let donate = MenuItem::new("Support Das-Meter…", true, None);
-        let float_on_top = CheckMenuItem::new("Float on Top", true, true, None);
+        let float_on_top = CheckMenuItem::new("Float on Top", true, false, None);
         let keep_here = MenuItem::new("Keep Windows Here", false, None);
         let bar_mode = CheckMenuItem::new("Bar Mode", true, true, None);
         let window_mode = CheckMenuItem::new("Window Mode", true, false, None);

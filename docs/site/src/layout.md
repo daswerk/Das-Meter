@@ -29,7 +29,7 @@ Take a single Meter out of the Bar, or out of the window in Window mode, into
 its own window with **Pop out** in its right-click menu. **Dock back** (or
 closing the Pop-out) returns it; in Window mode it goes back to the pane it
 came from. The last Meter stays. The Bar and Window mode each keep their own
-Pop-outs.
+Pop-outs. In Window mode, **Float on Top** takes the window's Pop-outs along.
 
 ## Window mode
 

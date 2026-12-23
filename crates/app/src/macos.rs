@@ -183,11 +183,13 @@ pub fn activate() {
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
 }
 
-/// Brings `window` in front of other apps' windows without giving it the
-/// keyboard, so returning to Das-Meter shows all of its windows.
-pub fn order_front(window: &Window) {
-    if let Some(ns_window) = ns_window(window) {
-        ns_window.orderFront(None);
+/// Brings `windows` in front of the others at their level without giving
+/// them the keyboard. Among themselves they stay in the order they're in.
+pub fn order_front<'a>(windows: impl Iterator<Item = &'a Window>) {
+    let mut windows: Vec<_> = windows.filter_map(ns_window).collect();
+    windows.sort_by_key(|window| std::cmp::Reverse(window.orderedIndex()));
+    for window in windows {
+        window.orderFront(None);
     }
 }
 
