@@ -198,7 +198,7 @@ pub enum Event<'a> {
     PopOut {
         meter: usize,
     },
-    /// Put a Pop-out's Meter back into the Bar (also when its window is closed).
+    /// Put a Pop-out's Meter back into the Bar or its pane (also when its window is closed).
     DockBack {
         meter: usize,
     },
@@ -604,6 +604,7 @@ impl AppCore {
                 WindowLayout::mixing()
             } else {
                 WindowLayout {
+                    pop_outs: Vec::new(),
                     frame: None,
                     display: None,
                     on_top: false,
@@ -728,13 +729,32 @@ impl AppCore {
         (displays::relative(frame, &screen.display), reference)
     }
 
-    /// Where a Pop-out shows: on its display, or at the same offset on the
-    /// Bar's while it's missing.
-    fn pop_out_on_screen(&self, pop_out: &PopOut) -> Rect {
+    /// The current layout's Pop-outs.
+    fn pop_outs(&self) -> &[PopOut] {
+        match self.mode {
+            LayoutMode::Bar => &self.layout.pop_outs,
+            LayoutMode::Window => &self.window.pop_outs,
+        }
+    }
+
+    /// `meter`'s Pop-out in the current layout.
+    fn pop_out_mut(&mut self, meter: usize) -> Option<&mut PopOut> {
+        let pop_outs = match self.mode {
+            LayoutMode::Bar => &mut self.layout.pop_outs,
+            LayoutMode::Window => &mut self.window.pop_outs,
+        };
+        pop_outs.iter_mut().find(|p| p.meter == meter)
+    }
+
+    /// Where a Pop-out shows: on its display (`None` is the main one), or
+    /// while it's missing at the same offset on `home`, the display its Bar
+    /// or window is saved on.
+    fn pop_out_on_screen(&self, pop_out: &PopOut, home: Option<&DisplayRef>) -> Rect {
         let display = self
             .found(pop_out.display.as_ref())
+            .or_else(|| self.found(home.filter(|_| pop_out.display.is_some())))
             .map(|s| s.display)
-            .or_else(|| self.bar_display());
+            .or_else(|| self.main_display());
         match display {
             Some(display) => displays::place(pop_out.frame, &display),
             None => pop_out.frame,
@@ -757,18 +777,11 @@ impl AppCore {
     /// The names of the saved displays the current layout misses.
     fn missing_displays(&self) -> Vec<String> {
         let mut refs: Vec<&DisplayRef> = Vec::new();
-        match self.mode {
-            LayoutMode::Bar => {
-                refs.extend(self.layout.display.as_ref());
-                refs.extend(
-                    self.layout
-                        .pop_outs
-                        .iter()
-                        .filter_map(|p| p.display.as_ref()),
-                );
-            }
-            LayoutMode::Window => refs.extend(self.window.display.as_ref()),
-        }
+        refs.extend(match self.mode {
+            LayoutMode::Bar => self.layout.display.as_ref(),
+            LayoutMode::Window => self.window.display.as_ref(),
+        });
+        refs.extend(self.pop_outs().iter().filter_map(|p| p.display.as_ref()));
         let mut names: Vec<String> = Vec::new();
         for reference in refs {
             if self.found(Some(reference)).is_none() && !names.contains(&reference.name) {
@@ -785,21 +798,27 @@ impl AppCore {
             self.layout.display = None;
             changed = true;
         }
-        let moved: Vec<(usize, Rect)> = self
-            .layout
-            .pop_outs
-            .iter()
-            .filter(|p| self.missing(p.display.as_ref()))
-            .map(|p| (p.meter, self.pop_out_on_screen(p)))
-            .collect();
-        for (meter, on_screen) in moved {
-            let (frame, display) = self.anchor(on_screen);
-            if let Some(pop_out) = self.layout.pop_out_mut(meter) {
-                pop_out.frame = frame;
-                pop_out.display = display;
-                changed = true;
-            }
-        }
+        let reanchored = |pop_outs: &[PopOut], home: Option<&DisplayRef>| -> Vec<PopOut> {
+            pop_outs
+                .iter()
+                .map(|p| {
+                    if !self.missing(p.display.as_ref()) {
+                        return p.clone();
+                    }
+                    let (frame, display) = self.anchor(self.pop_out_on_screen(p, home));
+                    PopOut {
+                        frame,
+                        display,
+                        ..p.clone()
+                    }
+                })
+                .collect()
+        };
+        let bar = reanchored(&self.layout.pop_outs, self.layout.display.as_ref());
+        let window = reanchored(&self.window.pop_outs, self.window.display.as_ref());
+        changed |= bar != self.layout.pop_outs || window != self.window.pop_outs;
+        self.layout.pop_outs = bar;
+        self.window.pop_outs = window;
         if self.missing(self.window.display.as_ref()) {
             if let Some(on_screen) = self.window_on_screen() {
                 let (frame, display) = self.anchor(on_screen);
@@ -843,8 +862,45 @@ impl AppCore {
         &self.layout
     }
 
-    /// Where a new Pop-out for `meter` goes: next to its place in the Bar, inside the display.
+    /// Where a new Pop-out for `meter` goes: next to its place in the Bar, or
+    /// just off its pane in Window mode, inside the display.
     fn pop_out_frame(&self, meter: usize) -> Rect {
+        match self.mode {
+            LayoutMode::Bar => self.pop_out_frame_by_bar(meter),
+            LayoutMode::Window => self.pop_out_frame_by_pane(meter),
+        }
+    }
+
+    fn pop_out_frame_by_pane(&self, meter: usize) -> Rect {
+        // Far enough to see it's a window of its own.
+        const OFFSET: f32 = 40.0;
+        let (width, height) = layout::POP_OUT_SIZE;
+        let window = self.window_on_screen();
+        let (x, y) = window.map_or((100.0, 100.0), |window| {
+            let (panes, _) = self.window.place(WHOLE);
+            let pane = panes
+                .iter()
+                .find(|(m, _)| *m == meter)
+                .map_or(WHOLE, |(_, frame)| *frame);
+            (
+                window.x + pane.x * window.width + OFFSET,
+                window.y + pane.y * window.height + OFFSET,
+            )
+        });
+        let frame = Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let display = window
+            .and_then(|window| displays::screen_at(window, &self.screens))
+            .map(|i| self.screens[i].display)
+            .or_else(|| self.main_display());
+        display.map_or(frame, |display| frame.clamped_to(display.usable))
+    }
+
+    fn pop_out_frame_by_bar(&self, meter: usize) -> Rect {
         let (width, height) = layout::POP_OUT_SIZE;
         let Some(display) = self.bar_display() else {
             return Rect {
@@ -1810,16 +1866,27 @@ impl AppCore {
             }
             Event::PopOut { meter } => {
                 let (frame, display) = self.anchor(self.pop_out_frame(meter));
-                if !self.layout.pop_out(meter, frame) {
+                let popped = match self.mode {
+                    LayoutMode::Bar => self.layout.pop_out(meter, frame),
+                    LayoutMode::Window => self.window.pop_out(meter, frame),
+                };
+                if !popped {
                     return;
                 }
-                if let Some(pop_out) = self.layout.pop_out_mut(meter) {
+                // Out of a window that's on top, it would open hidden behind it.
+                let on_top = self.mode == LayoutMode::Window && self.window.on_top;
+                if let Some(pop_out) = self.pop_out_mut(meter) {
                     pop_out.display = display;
+                    pop_out.on_top = on_top;
                 }
                 self.menu = None;
             }
             Event::DockBack { meter } => {
-                if !self.layout.dock_back(meter) {
+                let docked = match self.mode {
+                    LayoutMode::Bar => self.layout.dock_back(meter),
+                    LayoutMode::Window => self.window.dock_back(meter),
+                };
+                if !docked {
                     return;
                 }
                 if self
@@ -1838,7 +1905,7 @@ impl AppCore {
                 };
                 // Last touch wins: wherever the user puts it is its place now.
                 let (frame, display) = self.anchor(frame);
-                let Some(pop_out) = self.layout.pop_out_mut(meter) else {
+                let Some(pop_out) = self.pop_out_mut(meter) else {
                     return;
                 };
                 if pop_out.frame == frame && pop_out.display == display {
@@ -1847,7 +1914,7 @@ impl AppCore {
                 pop_out.frame = frame;
                 pop_out.display = display;
             }
-            Event::SetPopOutOnTop { meter, on_top } => match self.layout.pop_out_mut(meter) {
+            Event::SetPopOutOnTop { meter, on_top } => match self.pop_out_mut(meter) {
                 Some(pop_out) if pop_out.on_top != on_top => pop_out.on_top = on_top,
                 _ => return,
             },
@@ -1862,7 +1929,7 @@ impl AppCore {
                 self.menu = None;
             }
             Event::SplitPane { meter, direction } => {
-                if self.mode != LayoutMode::Window || meter >= self.meters.len() {
+                if self.mode != LayoutMode::Window || !self.window.in_window(meter) {
                     return;
                 }
                 let new = self.spare_meter(meter);
@@ -1872,7 +1939,7 @@ impl AppCore {
                 self.menu = None;
             }
             Event::ClosePane { meter } => {
-                if self.mode != LayoutMode::Window || !self.window.tree.close_pane(meter) {
+                if self.mode != LayoutMode::Window || !self.window.close_pane(meter) {
                     return;
                 }
                 self.menu = None;
@@ -1912,6 +1979,9 @@ impl AppCore {
                         self.layout.add_beside(meter, new, before).then_some(new)
                     }
                     LayoutMode::Window => {
+                        if !self.window.in_window(meter) {
+                            return;
+                        }
                         let new = self.spare_meter(meter);
                         let (direction, first) = match side {
                             Side::Left => (Direction::SideBySide, true),
@@ -2869,14 +2939,21 @@ impl AppCore {
             meters: Vec::new(),
             dividers: Vec::new(),
         }];
-        for pop_out in &bar.pop_outs {
-            windows.push(WindowScene {
+        windows.extend(self.pop_out_windows(&bar.pop_outs, bar.display.as_ref()));
+        (placed, windows)
+    }
+
+    /// The windows of a layout's Pop-outs; `home` is the display that layout is on.
+    fn pop_out_windows(&self, pop_outs: &[PopOut], home: Option<&DisplayRef>) -> Vec<WindowScene> {
+        pop_outs
+            .iter()
+            .map(|pop_out| WindowScene {
                 key: WindowKey::PopOut(pop_out.meter),
                 title: format!(
                     "Das-Meter · {}",
                     self.meters[pop_out.meter].meter.kind_name()
                 ),
-                frame: Some(self.pop_out_on_screen(pop_out)),
+                frame: Some(self.pop_out_on_screen(pop_out, home)),
                 on_top: pop_out.on_top,
                 reserve_space: false,
                 over_fullscreen: false,
@@ -2884,17 +2961,22 @@ impl AppCore {
                 edge: None,
                 meters: Vec::new(),
                 dividers: Vec::new(),
-            });
-        }
-        (placed, windows)
+            })
+            .collect()
     }
 
-    /// Window mode's window, its panes and dividers.
+    /// Window mode's window with its panes and dividers, and its Pop-outs.
     fn pane_windows(&self) -> (Vec<(WindowKey, usize, Frame)>, Vec<WindowScene>) {
-        let (panes, dividers) = self.window.tree.place(WHOLE);
+        let (panes, dividers) = self.window.place(WHOLE);
+        let pop_outs = &self.window.pop_outs;
         let placed = panes
             .into_iter()
             .map(|(meter, frame)| (WindowKey::Main, meter, frame))
+            .chain(
+                pop_outs
+                    .iter()
+                    .map(|p| (WindowKey::PopOut(p.meter), p.meter, WHOLE)),
+            )
             .collect();
         let window = WindowScene {
             key: WindowKey::Main,
@@ -2908,7 +2990,9 @@ impl AppCore {
             meters: Vec::new(),
             dividers,
         };
-        (placed, vec![window])
+        let mut windows = vec![window];
+        windows.extend(self.pop_out_windows(pop_outs, self.window.display.as_ref()));
+        (placed, windows)
     }
 
     fn build_scene(&mut self, note: bool, now: Duration) -> Scene {

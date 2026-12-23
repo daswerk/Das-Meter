@@ -24,14 +24,17 @@ side you right-clicked: the menu names that side (**Add Meter on the left**).
 
 ## Pop-outs
 
-Take a single Meter out of the Bar into its own window with **Pop out** in
-its right-click menu; **Dock back** (or closing the window) returns it.
+Take a single Meter out of the Bar, or out of the window in Window mode, into
+its own window with **Pop out** in its right-click menu. **Dock back** (or
+closing the Pop-out) returns it; in Window mode it goes back to the pane it
+came from. The last Meter stays. The Bar and Window mode each keep their own
+Pop-outs.
 
 ## Window mode
 
-All Meters in one ordinary window, split into panes. Drag the dividers to
+All Meters in one ordinary window (but for Pop-outs), split into panes. Drag the dividers to
 resize panes; **Add Meter**, **Change Meter**, **Split side by side**,
-**Split stacked** and **Remove Meter** are in a Meter's right-click menu.
+**Split stacked**, **Pop out** and **Remove Meter** are in a Meter's right-click menu.
 **Add Meter** splits the pane you right-clicked on the side nearest the
 pointer: right-click the upper part of a Meter and the new one goes above
 it, near its right edge and it goes to the right.

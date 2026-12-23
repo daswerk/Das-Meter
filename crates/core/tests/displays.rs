@@ -243,3 +243,31 @@ fn the_bar_is_capped_and_frames_are_kept_inside_the_display() {
         "{frame:?}"
     );
 }
+
+#[test]
+fn a_pop_out_on_the_main_display_stays_there_while_its_window_is_elsewhere() {
+    let mut app = App::with(&[laptop(), dell(1512.0, 7)]);
+    let on_laptop = rect(300.0, 200.0, 600.0, 400.0);
+
+    // Window mode's window on the Dell, its Pop-out on the laptop.
+    app.send(Event::SetMode(LayoutMode::Window));
+    app.send(Event::WindowMoved(rect(1800.0, 100.0, 1000.0, 700.0)));
+    app.pop_out_at(on_laptop);
+    assert_eq!(app.frame(SPECTRUM), on_laptop);
+    // Unplugged, the window comes to the laptop; the Pop-out was there all along.
+    app.send(Event::Screens(&[laptop()]));
+    assert_eq!(app.frame(SPECTRUM), on_laptop);
+}
+
+#[test]
+fn a_window_mode_pop_out_comes_back_with_its_display() {
+    let mut app = App::with(&[laptop(), dell(1512.0, 7)]);
+    app.send(Event::SetMode(LayoutMode::Window));
+    app.send(Event::WindowMoved(rect(100.0, 100.0, 1000.0, 700.0)));
+    let on_dell = rect(1812.0, 200.0, 600.0, 400.0);
+    app.pop_out_at(on_dell);
+    app.send(Event::Screens(&[laptop()]));
+    assert_eq!(app.frame(SPECTRUM), rect(300.0, 200.0, 600.0, 400.0));
+    app.send(Event::Screens(&[laptop(), dell(1512.0, 7)]));
+    assert_eq!(app.frame(SPECTRUM), on_dell);
+}

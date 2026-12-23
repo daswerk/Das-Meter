@@ -56,7 +56,8 @@ impl SharedPreset {
         let strip = |d: &mut Option<DisplayRef>| *d = d.as_ref().map(DisplayRef::without_serial);
         strip(&mut preset.bar.display);
         strip(&mut preset.window.display);
-        for pop_out in &mut preset.bar.pop_outs {
+        let bar = preset.bar.pop_outs.iter_mut();
+        for pop_out in bar.chain(&mut preset.window.pop_outs) {
             strip(&mut pop_out.display);
         }
         preset.built_in = None;

@@ -173,8 +173,8 @@ any of them, so one Meter can stand apart from its Theme:
 - **Bar**: a strip of Meters docked to a screen edge, as many as you like of
   any kind. Resize it, share out its space, or ⌘-drag it anywhere (Ctrl-drag
   on Windows and Linux). It can float on top and stay over fullscreen apps.
-- **Pop-outs**: pull any Meter out of the Bar into its own window, and dock it
-  back.
+- **Pop-outs**: pull any Meter out of the Bar or the window into a window of
+  its own, and dock it back.
 - **Window mode**: all Meters in one window, split into resizable panes.
 - **Multiple displays**: each window remembers its display and comes back to
   it.

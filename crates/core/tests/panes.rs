@@ -229,7 +229,7 @@ fn switching_modes_keeps_each_layout() {
     app.send(Event::PopOut { meter: SPECTRUM });
     assert_eq!(app.scene().windows.len(), 2);
 
-    // Window mode again: its panes as left; Pop-outs exist only in Bar mode.
+    // Window mode again: its panes as left; each mode has its own Pop-outs.
     app.send(Event::SetMode(LayoutMode::Window));
     assert_eq!(app.panes(), window_panes);
     app.send(Event::SetMode(LayoutMode::Bar));
@@ -319,4 +319,186 @@ fn add_meter_goes_on_the_side_of_the_pane_that_was_right_clicked() {
     let new = add_from_menu(&mut app, SPECTRUM, [0.05, 0.5]);
     assert!(near(new.x, 0.0) && near(new.width, 0.5));
     assert!(near(app.frame_of(SPECTRUM).x, 0.5));
+}
+
+/// The windows' keys, the main one first.
+fn keys(app: &mut App) -> Vec<WindowKey> {
+    app.scene().windows.iter().map(|w| w.key).collect()
+}
+
+/// The main window's Meters and frames, with Pop-outs open.
+fn main_panes(app: &mut App) -> Vec<(usize, Frame)> {
+    let scene = app.scene();
+    assert_eq!(scene.windows[0].key, WindowKey::Main);
+    let meters = &scene.windows[0].meters;
+    meters.iter().map(|m| (m.meter, m.frame)).collect()
+}
+
+#[test]
+fn a_pane_pops_out_and_docks_back_where_it_was() {
+    let mut app = App::window_mode();
+    app.send(Event::WindowMoved(Rect {
+        x: 200.0,
+        y: 100.0,
+        width: 1000.0,
+        height: 600.0,
+    }));
+    let before = app.panes();
+    app.send(Event::PopOut { meter: LOUDNESS });
+    assert_eq!(
+        keys(&mut app),
+        [WindowKey::Main, WindowKey::PopOut(LOUDNESS)]
+    );
+    // Off its pane: a third across the window, half down.
+    let pop_out = app.scene().windows[1].clone();
+    let frame = pop_out.frame.unwrap();
+    assert!(
+        (frame.x - 573.3).abs() < 0.1 && near(frame.y, 440.0),
+        "{frame:?}"
+    );
+    assert_eq!(pop_out.meters.len(), 1);
+    // The Stereometer beside it fills its space.
+    let panes = main_panes(&mut app);
+    assert_eq!(
+        panes.iter().map(|p| p.0).collect::<Vec<_>>(),
+        [SPECTRUM, WAVEFORM, STEREOMETER]
+    );
+    assert!(near(panes[2].1.x, 1.0 / 3.0) && near(panes[2].1.width, 2.0 / 3.0));
+
+    // It still hears the audio.
+    app.feed(0.5);
+    assert!(matches!(
+        app.scene().windows[1].meters[0].state,
+        MeterState::Live(MeterView::Loudness { .. })
+    ));
+
+    app.send(Event::SetPopOutOnTop {
+        meter: LOUDNESS,
+        on_top: true,
+    });
+    let moved = Rect {
+        x: 20.0,
+        y: 30.0,
+        width: 300.0,
+        height: 200.0,
+    };
+    app.send(Event::PopOutMoved {
+        meter: LOUDNESS,
+        frame: moved,
+    });
+    let pop_out = app.scene().windows[1].clone();
+    assert!(pop_out.on_top);
+    assert_eq!(pop_out.frame, Some(moved));
+
+    app.send(Event::DockBack { meter: LOUDNESS });
+    assert_eq!(app.panes(), before, "right where it was");
+}
+
+#[test]
+fn the_window_keeps_its_last_pane() {
+    let mut app = App::window_mode();
+    for meter in [SPECTRUM, WAVEFORM, STEREOMETER, LOUDNESS] {
+        app.send(Event::PopOut { meter });
+    }
+    let panes = main_panes(&mut app);
+    assert_eq!(panes.len(), 1, "the last stays");
+    let (last, frame) = panes[0];
+    assert_eq!(last, LOUDNESS);
+    assert!(near(frame.width, 1.0) && near(frame.height, 1.0));
+    // Nor can it be removed while the others are out.
+    app.send(Event::ClosePane { meter: LOUDNESS });
+    assert_eq!(main_panes(&mut app).len(), 1);
+}
+
+#[test]
+fn a_popped_out_pane_isnt_split_or_removed() {
+    let mut app = App::window_mode();
+    app.send(Event::PopOut { meter: SPECTRUM });
+    let panes = main_panes(&mut app);
+    app.send(Event::SplitPane {
+        meter: SPECTRUM,
+        direction: Direction::Stacked,
+    });
+    app.send(Event::AddMeter {
+        meter: SPECTRUM,
+        kind: MeterKind::Tuner,
+    });
+    app.send(Event::ClosePane { meter: SPECTRUM });
+    assert_eq!(main_panes(&mut app), panes);
+    assert_eq!(keys(&mut app).len(), 2);
+}
+
+#[test]
+fn a_divider_still_drags_beside_a_popped_out_pane() {
+    let mut app = App::window_mode();
+    app.send(Event::PopOut { meter: WAVEFORM });
+    // The Loudness Meter and Stereometer now share the whole lower half.
+    let divider = app.scene().windows[0]
+        .dividers
+        .iter()
+        .copied()
+        .find(|d| d.direction == Direction::SideBySide)
+        .unwrap();
+    app.send(Event::MoveSplit {
+        split: divider.split,
+        at: 0.25,
+    });
+    let panes = main_panes(&mut app);
+    assert_eq!(panes[1].0, LOUDNESS);
+    assert!(near(panes[1].1.width, 0.25), "{panes:?}");
+}
+
+#[test]
+fn each_mode_has_its_own_pop_outs() {
+    let mut app = App::window_mode();
+    app.send(Event::PopOut { meter: SPECTRUM });
+    app.send(Event::SetMode(LayoutMode::Bar));
+    assert_eq!(keys(&mut app), [WindowKey::Bar]);
+    app.send(Event::SetMode(LayoutMode::Window));
+    assert_eq!(
+        keys(&mut app),
+        [WindowKey::Main, WindowKey::PopOut(SPECTRUM)]
+    );
+}
+
+#[test]
+fn window_pop_outs_are_saved_and_kept_sane() {
+    let mut window = dasmeter_core::WindowLayout::mixing();
+    let frame = Rect {
+        x: 10.0,
+        y: 20.0,
+        width: 480.0,
+        height: 320.0,
+    };
+    // A file from before them reads as none.
+    let old = toml::to_string(&window).unwrap();
+    assert!(!old.contains("pop_outs"));
+    assert!(window.pop_out(SPECTRUM, frame));
+    let text = toml::to_string(&window).unwrap();
+    let mut read: dasmeter_core::WindowLayout = toml::from_str(&text).unwrap();
+    assert_eq!(read, window);
+
+    // One without a pane, or listed twice, is dropped.
+    read.pop_outs.push(read.pop_outs[0].clone());
+    let mut stray = read.pop_outs[0].clone();
+    stray.meter = 9;
+    read.pop_outs.push(stray);
+    read.sanitise();
+    assert_eq!(read, window);
+    // All panes out would leave the window empty.
+    for meter in [WAVEFORM, STEREOMETER, LOUDNESS] {
+        let mut out = read.pop_outs[0].clone();
+        out.meter = meter;
+        read.pop_outs.push(out);
+    }
+    read.sanitise();
+    assert!(read.pop_outs.is_empty());
+}
+
+#[test]
+fn a_pop_out_of_a_window_on_top_is_on_top_too() {
+    let mut app = App::window_mode();
+    app.send(Event::ToggleOnTop);
+    app.send(Event::PopOut { meter: SPECTRUM });
+    assert!(app.scene().windows[1].on_top, "else it opens hidden");
 }

@@ -140,7 +140,7 @@ pub enum WindowKey {
 /// How the Meters are laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum LayoutMode {
-    /// A strip docked to a screen edge, with Pop-outs. The default.
+    /// A strip docked to a screen edge. The default.
     #[default]
     Bar,
     /// One ordinary window split into panes.
@@ -168,7 +168,7 @@ pub const POP_OUT_SIZE: (f32, f32) = (480.0, 320.0);
 /// The smallest Pop-out.
 pub const MIN_POP_OUT: (f32, f32) = (160.0, 120.0);
 
-/// A Meter in its own window.
+/// A Meter in its own window, taken out of the Bar or of Window mode's window.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PopOut {
     pub meter: usize,
@@ -178,6 +178,18 @@ pub struct PopOut {
     /// The display it was placed on; `None` for the main display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<DisplayRef>,
+}
+
+impl PopOut {
+    /// On the main display, not on top.
+    pub fn new(meter: usize, frame: Rect) -> PopOut {
+        PopOut {
+            meter,
+            frame,
+            on_top: false,
+            display: None,
+        }
+    }
 }
 
 /// Bar mode's layout.
@@ -420,12 +432,7 @@ impl BarLayout {
         }
         self.meters.remove(index);
         self.normalise();
-        self.pop_outs.push(PopOut {
-            meter,
-            frame,
-            on_top: false,
-            display: None,
-        });
+        self.pop_outs.push(PopOut::new(meter, frame));
         true
     }
 
@@ -481,9 +488,5 @@ impl BarLayout {
         self.meters.remove(index);
         self.normalise();
         true
-    }
-
-    pub fn pop_out_mut(&mut self, meter: usize) -> Option<&mut PopOut> {
-        self.pop_outs.iter_mut().find(|p| p.meter == meter)
     }
 }

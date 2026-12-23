@@ -456,6 +456,9 @@ pub struct SpectrogramMeterSettings {
     pub analysis: SpectrogramSettings,
     /// Whether the frequency scale is shown on the left. Default on.
     pub show_scale: bool,
+    /// Whether a line and readout follow the mouse over the Spectrogram.
+    /// Default on.
+    pub show_cursor: bool,
 }
 
 impl Default for SpectrogramMeterSettings {
@@ -463,6 +466,7 @@ impl Default for SpectrogramMeterSettings {
         SpectrogramMeterSettings {
             analysis: SpectrogramSettings::default(),
             show_scale: true,
+            show_cursor: true,
         }
     }
 }
@@ -762,6 +766,10 @@ pub enum MeterView {
         /// The box being dragged over it, as fractions of the picture.
         selecting: Option<[f32; 4]>,
         zoom: Option<SpectrogramZoom>,
+        /// Where the pointer is over the Meter (0–1 each way across its
+        /// frame), if it is and the readout is on: the picture and the zoom
+        /// window show the frequency and note under it.
+        pointer: Option<[f32; 2]>,
     },
     PhaseScope {
         settings: PhaseScopeMeterSettings,
@@ -1557,12 +1565,13 @@ impl Meter {
         }
     }
 
-    /// The cursor moved over this Meter (or left it): only the Spectrum,
-    /// the Cepstrum and Tonal Balance show it.
+    /// The cursor moved over this Meter (or left it): only the Spectrum, the
+    /// Spectrogram, the Cepstrum and Tonal Balance show it.
     pub fn pointer_changed(&mut self) {
         if matches!(
             self.settings,
             MeterSettings::Spectrum(_)
+                | MeterSettings::Spectrogram(_)
                 | MeterSettings::Cepstrum(_)
                 | MeterSettings::TonalBalance(_)
         ) {
@@ -2005,6 +2014,7 @@ fn build_view(
                 lag: 0.0,
                 selecting: None,
                 zoom: None,
+                pointer: pointer.filter(|_| settings.show_cursor),
             }
         }
         (Analyser::PhaseScope(a), MeterSettings::PhaseScope(settings)) => MeterView::PhaseScope {

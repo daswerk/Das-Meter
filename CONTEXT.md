@@ -119,9 +119,9 @@ A strip of Meters docked to one screen edge, or ⌘-dragged off it to anywhere o
 _Avoid_: Dock, strip, toolbar
 
 **Pop-out**:
-A single Meter taken out of the Bar into its own window; it can be docked back.
+A single Meter taken out of the Bar, or out of Window mode's window, into its own window; it can be docked back.
 _Avoid_: Detached Meter, floating window
 
 **Window mode**:
-The layout where all Meters share one ordinary window, split into resizable panes.
+The layout where all Meters share one ordinary window, split into resizable panes; single ones can be Pop-outs.
 _Avoid_: Tiled mode, grid

@@ -206,3 +206,45 @@ pub fn meter_area(frame: dasmeter_core::Frame, size: (f32, f32), gap: f32) -> Ar
         height,
     }
 }
+
+/// `frame`'s whole part of the window, gaps included, from its
+/// [`meter_area`]: what the pointer's place in a Meter is measured in.
+pub fn whole_area(frame: dasmeter_core::Frame, area: Area, gap: f32) -> Area {
+    let outer = |start: f32, length: f32, inner: f32| {
+        let whole = (inner + gap) / length + gap;
+        (start * whole, length * whole)
+    };
+    let (x, width) = outer(frame.x, frame.width, area.width);
+    let (y, height) = outer(frame.y, frame.height, area.height);
+    Area {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+#[cfg(test)]
+mod whole_area_tests {
+    use super::*;
+
+    #[test]
+    fn the_whole_area_undoes_the_gaps() {
+        let frame = dasmeter_core::Frame {
+            x: 0.25,
+            y: 0.5,
+            width: 0.5,
+            height: 0.5,
+        };
+        let area = meter_area(frame, (1200.0, 800.0), 24.0);
+        let whole = whole_area(frame, area, 24.0);
+        for (got, want) in [
+            (whole.x, 300.0),
+            (whole.y, 400.0),
+            (whole.width, 600.0),
+            (whole.height, 400.0),
+        ] {
+            assert!((got - want).abs() < 0.01, "{got} instead of {want}");
+        }
+    }
+}

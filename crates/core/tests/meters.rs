@@ -605,6 +605,39 @@ fn the_spectrogram_keeps_a_column_per_hop_and_goes_still_in_silence() {
 }
 
 #[test]
+fn the_spectrogram_follows_the_pointer_unless_turned_off() {
+    let mut app = App::playing();
+    app.send(Event::SetMeter {
+        meter: SPECTRUM,
+        settings: MeterSettings::Spectrogram(dasmeter_core::SpectrogramMeterSettings::default()),
+    });
+    let pointer = |views: &[MeterView]| match &views[SPECTRUM] {
+        MeterView::Spectrogram { pointer, .. } => *pointer,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(pointer(&app.draw()), None);
+    // Halfway across the second quarter of the Bar, a quarter down.
+    app.send(Event::Pointer(Some((WindowKey::Bar, [0.375, 0.25]))));
+    let [x, y] = pointer(&app.draw()).expect("the pointer, by default");
+    assert!((x - 0.5).abs() < 1e-6 && (y - 0.25).abs() < 1e-6);
+    // Moving on alone redraws it.
+    app.send(Event::Pointer(Some((WindowKey::Bar, [0.375, 0.75]))));
+    let [_, y] = pointer(&app.draw()).unwrap();
+    assert!((y - 0.75).abs() < 1e-6);
+    // Over another Meter it's gone.
+    app.send(Event::Pointer(Some((WindowKey::Bar, [0.9, 0.5]))));
+    assert_eq!(pointer(&app.draw()), None);
+
+    app.send(Event::Pointer(Some((WindowKey::Bar, [0.375, 0.5]))));
+    app.set(SPECTRUM, |s| {
+        if let MeterSettings::Spectrogram(s) = s {
+            s.show_cursor = false;
+        }
+    });
+    assert_eq!(pointer(&app.draw()), None);
+}
+
+#[test]
 fn a_box_dragged_over_the_spectrogram_zooms_into_its_frequencies() {
     let mut app = App::playing();
     app.send(Event::StartListening);

@@ -236,6 +236,7 @@ impl PresetData {
         if self.window.tree.meters().iter().any(|&m| m >= count) {
             self.window.tree = Node::Pane(0);
         }
+        self.window.sanitise();
         self
     }
 }
