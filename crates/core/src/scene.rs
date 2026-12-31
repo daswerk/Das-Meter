@@ -40,6 +40,8 @@ pub struct Scene {
     pub mode: LayoutMode,
     /// The Send Plugins a Meter menu's Source item lists: every one that isn't gone.
     pub send_plugins: Vec<SendPluginItem>,
+    /// Whether the Meters are being arranged by dragging.
+    pub arranging: bool,
     /// The open Meter menu, if any.
     pub menu: Option<MeterMenu>,
     /// Whether the settings panel is open.
@@ -108,6 +110,15 @@ pub struct WindowScene {
     pub meters: Vec<MeterScene>,
     /// Window mode's split dividers, which the user drags; empty elsewhere.
     pub dividers: Vec<Divider>,
+    /// Set while this window's Meters are being arranged.
+    pub arrange: Option<ArrangeScene>,
+}
+
+/// Meters being arranged: which one is held and where it would land.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArrangeScene {
+    pub held: Option<usize>,
+    pub landing: Option<Frame>,
 }
 
 /// One Meter: where it sits in its window and what it shows.

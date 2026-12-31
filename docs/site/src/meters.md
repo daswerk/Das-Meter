@@ -1,6 +1,6 @@
 # Meters
 
-Das-Meter has thirteen kinds of Meter. Right-click one for its settings; the
+Das-Meter has fourteen kinds of Meter. Right-click one for its settings; the
 settings panel has the same settings for every Meter, and a few more.
 Step-by-step guides: [Tonal Balance and A/B](tonal-balance.md) and
 [Kick and bass in the Phase Scope](kick-and-bass.md).
@@ -325,6 +325,74 @@ and wide, as in the Bar, the note sits beside the bar.
 
 To show it, right-click a Meter and choose **Change Meter ▸ Tuner**, or
 **Add Meter ▸ Tuner**.
+
+## Quality
+
+![The Quality Meter calling out a WAV that was an MP3](https://raw.githubusercontent.com/daswerk/Das-Meter/main/docs/images/meter-quality.png)
+
+Is that download a real WAV, or an MP3 somebody saved as one? The Quality
+Meter looks at the audio itself and says what it finds: the sample rate, how
+many bits are really used, and whether the highs are **cut off** the way MP3
+and AAC cut them, with the averaged spectrum and a line at the cut-off.
+
+### Checking a file
+
+Drop an audio file on the Meter, or right-click it and choose **Check a
+file…** (WAV, AIFF, FLAC, MP3, AAC/M4A, ALAC, Ogg Vorbis, CAF). It reads the
+whole file in a moment and shows what it really is, with its rate, bits and
+bitrate, whatever its name says:
+
+- **Not a real WAV** (or FLAC, AIFF…): the highs are cut off as an MP3's or
+  AAC's are, and at about which bitrate; or there's an MP3 inside. (A file
+  raised from a very low sample rate, as 22.05 kHz, looks the same.)
+- **Maybe not a real WAV**: cut off around 20 kHz, as MP3s at 320 kbps are.
+  Some masters are too.
+- **Really 16-bit** or **Really 44.1 kHz**: a smaller file blown up to 24-bit
+  or 96 kHz. **24-bit (really 16)** in the line below says it's the bits too.
+- **MP3 made from a worse one**: a 320 kbps MP3, say, with the highs of a
+  128 kbps one.
+- **No sign of a fake**: nothing found.
+
+Click the Meter, or choose **Back to what's playing**, to go back.
+
+### Listening
+
+Without a file it does the same for what plays, over the last ten seconds or
+so. It needs about three seconds of music with some highs. It starts over
+after a second of silence, or when you click it.
+
+It works on whatever the Meter listens to, System Capture or a Send Plugin
+in your DAW, and names the format the audio is like, with its rate and bits:
+
+- **Like MP3 or AAC, 96–128 kbps**: the highs are cut off as they are in such
+  files.
+- **Like MP3, 320 kbps**: cut off around 20 kHz. Some masters are too.
+- **Like WAV or FLAC**: the highs aren't cut off. With **44.1 kHz** after it,
+  the audio was raised from that rate on the way.
+
+What plays has already been decoded, so there's no file name or header left to
+read: it's what the audio is like, not what the file was called. The two ways
+to listen differ:
+
+- **Send Plugin**: the audio as your DAW has it, at the project's sample rate.
+  The bits are only the file's own while nothing before the plugin changes it
+  (a fader, an effect, time stretching).
+- **System Capture**: your computer's output. The sample rate is the output's,
+  whatever the song's was, and any volume control on the way changes the bits
+  (**over 24-bit**).
+
+To judge a file, check the file.
+
+### What it can't tell
+
+It finds evidence, not proof. **AAC and MP3 at 256 kbps and up** (iTunes
+downloads, LAME's V0) can keep all their highs and then look just like the
+original. A song without highs can't be judged, and a track low-passed on
+purpose can look lossy. Very heavy clipping after the lossy step can fill the
+highs up again. MP3 and AAC can't be told apart from their audio.
+
+To show it, right-click a Meter and choose **Change Meter ▸ Quality**, or
+**Add Meter ▸ Quality**.
 
 ## Tonal Balance
 

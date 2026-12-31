@@ -89,6 +89,34 @@ pub fn concat(parts: &[Vec<f32>]) -> Vec<f32> {
     parts.concat()
 }
 
+/// Interleaved stereo without anything above `cutoff` Hz (a steep windowed
+/// sinc): what a lossy encoder leaves.
+pub fn low_pass(stereo: &[f32], rate: u32, cutoff: f32) -> Vec<f32> {
+    // As steep in Hz at every rate.
+    let count = (401 * (rate as i32 / 96_000).max(1)) | 1;
+    let f = cutoff / rate as f32;
+    let taps: Vec<f32> = (0..count)
+        .map(|i| {
+            let n = (i - count / 2) as f32;
+            let sinc = if n == 0.0 {
+                2.0 * f
+            } else {
+                (std::f32::consts::TAU * f * n).sin() / (std::f32::consts::PI * n)
+            };
+            let x = std::f32::consts::TAU * i as f32 / (count - 1) as f32;
+            sinc * (0.42 - 0.5 * x.cos() + 0.08 * (2.0 * x).cos())
+        })
+        .collect();
+    (0..stereo.len())
+        .map(|i| {
+            taps.iter()
+                .enumerate()
+                .map(|(t, tap)| i.checked_sub(t * 2).map_or(0.0, |at| stereo[at] * tap))
+                .sum()
+        })
+        .collect()
+}
+
 /// Frames in `seconds` at `sample_rate`.
 pub fn frames(sample_rate: u32, seconds: f64) -> usize {
     (f64::from(sample_rate) * seconds).round() as usize

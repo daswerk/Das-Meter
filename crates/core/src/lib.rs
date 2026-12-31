@@ -15,6 +15,7 @@ pub const DESIGNED_BY: &str = "Designed by Punktmidi";
 /// Where people can give something for Das-Meter, if they like it.
 pub const DONATE_URL: &str = "https://paypal.me/forpunktmidi";
 
+mod arrange;
 pub mod curves;
 pub mod displays;
 pub mod docs;
@@ -25,6 +26,7 @@ pub mod onboarding;
 pub mod panes;
 pub mod phase_scope;
 pub mod presets;
+pub mod quality;
 pub mod scene;
 pub mod settings;
 pub mod sharing;
@@ -40,15 +42,16 @@ use std::time::Duration;
 pub use curves::{Curves, ReferenceCurve};
 pub use displays::{DisplayRef, Fingerprint, Screen};
 pub use layout::{
-    BarEnd, BarLayout, Display, Edge, LayoutMode, Platform, PopOut, Rect, ScreenMode, WindowKey,
+    BarEnd, BarLayout, Display, Edge, LayoutMode, Place, Platform, PopOut, Rect, ScreenMode, Side,
+    WindowKey,
 };
 pub use meters::{
     BandDisplay, BigReading, CepstrumMeterSettings, CursorReadout, CycleLength,
     GoniometerMeterSettings, LoudnessMeterSettings, LufsBar, MeterKind, MeterSettings, MeterView,
     NeedleDisplay, NeedleMeterSettings, OscilloscopeMeterSettings, PhaseScopeMeterSettings,
-    SpectrogramMeterSettings, SpectrogramZoom, SpectrumColouring, SpectrumMeterSettings,
-    SpectrumOverlay, SpectrumZoom, Steadiness, StereoBandsMeterSettings, StereoDrawing,
-    StereometerMeterSettings, TunerDisplay, TunerMeterSettings, WaveformColouring,
+    QualityShown, SpectrogramMeterSettings, SpectrogramZoom, SpectrumColouring,
+    SpectrumMeterSettings, SpectrumOverlay, SpectrumZoom, Steadiness, StereoBandsMeterSettings,
+    StereoDrawing, StereometerMeterSettings, TunerDisplay, TunerMeterSettings, WaveformColouring,
     WaveformMeterSettings,
 };
 pub use onboarding::{Card, Onboarding};
@@ -58,9 +61,11 @@ pub use presets::{
     BuiltIn, MeterPreset, PresetData, PresetFile, PresetInfo, PresetOp, PresetScene, RoleColour,
     StoredSettings, ThemeRef,
 };
+pub use quality::{FileCheck, FileCheckState, FileFormat, QualityMeterSettings};
 pub use scene::{
-    BarSettingsScene, ChannelDisplay, Frame, Level, LoudnessDisplay, MeterMenu, MeterScene,
-    MeterState, Note, OverlayScene, Scene, SendPluginItem, SourceItem, SourceLabel, WindowScene,
+    ArrangeScene, BarSettingsScene, ChannelDisplay, Frame, Level, LoudnessDisplay, MeterMenu,
+    MeterScene, MeterState, Note, OverlayScene, Scene, SendPluginItem, SourceItem, SourceLabel,
+    WindowScene,
 };
 pub use settings::AppSettings;
 pub use sources::{ListenTo, Pick, SendPlugin, SendPluginState, Timing};
@@ -248,6 +253,14 @@ pub enum Event<'a> {
         meter: usize,
         kind: MeterKind,
     },
+    /// Arrange the Meters by dragging them (⌘Y, Window ▸ Arrange Meters), or stop.
+    SetArranging(bool),
+    /// A Meter was dragged onto another one in the same window.
+    MoveMeter {
+        meter: usize,
+        onto: usize,
+        place: Place,
+    },
     /// Float on Top for whichever window the mode shows: the Bar's screen
     /// button, or Window mode's Always on top.
     ToggleOnTop,
@@ -372,6 +385,12 @@ pub enum Event<'a> {
     UploadProgress {
         meter: usize,
         progress: Option<&'a UploadScene>,
+    },
+    /// A file being checked on a Quality Meter (or what was found) in place
+    /// of what plays, or (`None`) what plays again.
+    CheckFile {
+        meter: usize,
+        check: Option<&'a FileCheck>,
     },
     /// Compare a file (its name and summary) in place of a Tonal Balance
     /// Meter's live Source, or (`None`) the Source again.
@@ -528,6 +547,8 @@ pub struct AppCore {
     /// A box being dragged over a Spectrum: its window, its Meter and where
     /// it started, as fractions of the plot.
     dragging: Option<(WindowKey, usize, [f32; 2])>,
+    /// Set while the Meters are being arranged.
+    arranging: Option<arrange::Arranging>,
     platform: Platform,
     mode: LayoutMode,
     layout: BarLayout,
@@ -642,6 +663,7 @@ impl AppCore {
                 .collect(),
             pointer: None,
             dragging: None,
+            arranging: None,
             note_until: None,
             note: Note::OutputChanged,
             silent_since: None,
@@ -1114,6 +1136,7 @@ impl AppCore {
             | SendPluginAudio { .. }
             | Pointer(_)
             | Release { .. }
+            | SetArranging(_)
             | Visible(_)
             | CaptureStarted { .. }
             | CaptureFailed(_)
@@ -1134,6 +1157,7 @@ impl AppCore {
             | FreezeTonalBalance { .. }
             | UploadProgress { .. }
             | CompareFile { .. }
+            | CheckFile { .. }
             | SystemAppearance(_)
             | OpenMenu { .. }
             | CloseMenu
@@ -1166,6 +1190,10 @@ impl AppCore {
             stored.match_display = app.match_display;
             stored.check_for_updates = app.check_for_updates;
             self.presets.save_settings();
+        }
+        // Each move is a step of its own, however quickly they follow.
+        if matches!(event, MoveMeter { .. }) {
+            self.history.end_step();
         }
         self.handle_event(event, now);
         if let Some(kind) = record {
@@ -1250,6 +1278,7 @@ impl AppCore {
         }
         self.window = data.window;
         self.mode = data.mode;
+        self.let_go();
         self.themes
             .choose_names(&data.theme.light, &data.theme.dark);
         if data.listen_to != self.listen_to {
@@ -1618,6 +1647,8 @@ impl AppCore {
         self.window = data.window;
         self.mode = data.mode;
         self.menu = None;
+        self.let_go();
+        self.dragging = None;
         self.themes
             .choose_names(&data.theme.light, &data.theme.dark);
         if data.listen_to != self.listen_to {
@@ -1819,6 +1850,16 @@ impl AppCore {
                     self.changed = true;
                     return;
                 }
+                if self.pick_up(window, at) {
+                    return;
+                }
+                // A click closes a checked file, whatever the Source does.
+                if let Some(meter) = self.meter_at(window, at)
+                    && self.meters[meter].meter.file_view().is_some()
+                {
+                    self.handle(Event::CheckFile { meter, check: None }, now);
+                    return;
+                }
                 if let Some((meter, id)) = self.item_at(window, at) {
                     self.handle(Event::PickSendPlugin { meter, id }, now);
                 } else if self.listen_to == ListenTo::SystemCapture
@@ -1837,6 +1878,9 @@ impl AppCore {
                 return;
             }
             Event::Release { window, at } => {
+                if self.drop_held(window, at, now) {
+                    return;
+                }
                 let Some((from, meter, start)) = self.dragging.take() else {
                     return;
                 };
@@ -1997,6 +2041,7 @@ impl AppCore {
                     return;
                 }
                 self.mode = mode;
+                self.let_go();
                 self.loose.clear();
                 self.menu = None;
             }
@@ -2091,6 +2136,17 @@ impl AppCore {
                     return;
                 }
                 slot.meter.set_settings(MeterSettings::default_of(kind));
+            }
+            Event::SetArranging(on) => {
+                if !self.set_arranging(on) {
+                    return;
+                }
+                self.menu = None;
+            }
+            Event::MoveMeter { meter, onto, place } => {
+                if !self.move_meter(meter, onto, place) {
+                    return;
+                }
             }
             Event::ToggleOnTop => match self.mode {
                 LayoutMode::Bar => self.layout.screen = self.layout.screen.next(self.platform),
@@ -2311,6 +2367,15 @@ impl AppCore {
                     self.uploads.push((meter, progress.clone()));
                 }
                 if self.uploads == before {
+                    return;
+                }
+            }
+            Event::CheckFile { meter, check } => {
+                if !self
+                    .meters
+                    .get_mut(meter)
+                    .is_some_and(|s| s.meter.check_file(check.cloned()))
+                {
                     return;
                 }
             }
@@ -2764,6 +2829,12 @@ impl AppCore {
         let index = match (0..self.meters.len()).find(|i| !used.contains(i)) {
             Some(i) => {
                 self.meters[i] = slot;
+                // A Pop-out that came after the old one didn't after this one.
+                for pop_out in &mut self.layout.pop_outs {
+                    if let Some(after) = &mut pop_out.after {
+                        after.retain(|&m| m != i);
+                    }
+                }
                 i
             }
             None => {
@@ -2880,17 +2951,7 @@ impl AppCore {
 
     /// The edge of `meter` nearest where its menu was opened.
     fn menu_side(&self, meter: usize) -> Option<Side> {
-        let [u, v] = self.menu_point(meter)?;
-        let edges = [
-            (u, Side::Left),
-            (1.0 - u, Side::Right),
-            (v, Side::Above),
-            (1.0 - v, Side::Below),
-        ];
-        edges
-            .into_iter()
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, side)| side)
+        self.menu_point(meter).map(Side::nearest)
     }
 
     /// Whether the menu was opened in the first half of `meter` along x
@@ -3032,6 +3093,7 @@ impl AppCore {
             edge: Some(bar.edge),
             meters: Vec::new(),
             dividers: Vec::new(),
+            arrange: self.arrange_scene(WindowKey::Bar),
         }];
         windows.extend(self.pop_out_windows(&bar.pop_outs, bar.display.as_ref()));
         (placed, windows)
@@ -3055,6 +3117,7 @@ impl AppCore {
                 edge: None,
                 meters: Vec::new(),
                 dividers: Vec::new(),
+                arrange: None,
             })
             .collect()
     }
@@ -3083,6 +3146,7 @@ impl AppCore {
             edge: None,
             meters: Vec::new(),
             dividers,
+            arrange: self.arrange_scene(WindowKey::Main),
         };
         let mut windows = vec![window];
         windows.extend(self.pop_out_windows(pop_outs, self.window.display.as_ref()));
@@ -3095,7 +3159,11 @@ impl AppCore {
             LayoutMode::Window => self.pane_windows(),
         };
         for (key, i, frame) in placed {
-            let pointer = self.pointer.filter(|(w, _)| *w == key).map(|(_, p)| p);
+            // While arranging, the pointer moves Meters: they don't read it out.
+            let pointer = self
+                .pointer
+                .filter(|(w, _)| *w == key && self.arrange_scene(key).is_none())
+                .map(|(_, p)| p);
             let hovered = pointer.and_then(|p| frame.locate(p)).is_some();
             let (state, source) = match self.listen_to {
                 ListenTo::SystemCapture => {
@@ -3198,6 +3266,11 @@ impl AppCore {
                     Resolved::Nothing => (MeterState::NoSendPlugins, None),
                 },
             };
+            // A checked file shows whatever the Source does.
+            let state = match self.meters[i].meter.file_view() {
+                Some(view) => MeterState::Live(view),
+                None => state,
+            };
             let styling = self.themes.current().styling;
             let activity = if styling.look == Look::Smooth && styling.dim_when_silent {
                 self.meters[i].activity.level(now)
@@ -3283,6 +3356,7 @@ impl AppCore {
             listen_to: self.listen_to,
             mode: self.mode,
             send_plugins,
+            arranging: self.arranging(),
             menu: self.menu,
             settings_open: self.settings_open,
             card: self.onboarding.card(),
@@ -3382,13 +3456,4 @@ fn feed_silence(meter: &mut Meter, frames: usize) {
         meter.process(&silence[..2 * n]);
         left -= n;
     }
-}
-
-/// A side of a Meter, where Add Meter puts the new one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Side {
-    Left,
-    Right,
-    Above,
-    Below,
 }

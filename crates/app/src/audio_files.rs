@@ -1,4 +1,5 @@
-//! Audio files for the Tonal Balance Meter: decoded with Symphonia and
+//! Audio files: for the Quality Meter's file check, and for the Tonal
+//! Balance Meter, decoded with Symphonia and
 //! analysed into a summary far faster than real time, on a thread of their
 //! own, for a Target's songs (Add files… ▸ Reference songs, or files dropped
 //! on the Meter) or a mix to compare (Add files… ▸ A bounce of your mix).
@@ -7,8 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use dasmeter_analysis::QualityAnalyser;
+use dasmeter_analysis::quality::Memory;
 use dasmeter_analysis::tonal_balance::{FrameAnalyser, Parts, Summary, summarise};
-use symphonia::core::codecs::audio::AudioDecoderOptions;
+use dasmeter_core::{FileCheck, FileCheckState, FileFormat};
+use symphonia::core::codecs::audio::{AudioCodecId, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
@@ -63,7 +67,32 @@ pub fn decode(path: &Path, mut each: impl FnMut(&[f32], u32)) -> Result<(), Stri
 }
 
 /// As [`decode`], stopping early when `each` returns false.
-pub fn decode_while(path: &Path, mut each: impl FnMut(&[f32], u32) -> bool) -> Result<(), String> {
+pub fn decode_while(path: &Path, each: impl FnMut(&[f32], u32) -> bool) -> Result<(), String> {
+    read(path, each).map(|_| ())
+}
+
+/// The names of a file's container and of the codec in it, and whether the
+/// codec keeps every sample.
+fn names(container: &str, codec: AudioCodecId, codec_name: &str) -> (String, String, bool) {
+    use symphonia::core::codecs::audio::well_known::{CODEC_ID_ALAC, CODEC_ID_FLAC};
+    let container = match container {
+        "wave" => "WAV".to_owned(),
+        "isomp4" => "M4A".to_owned(),
+        other => other.to_ascii_uppercase(),
+    };
+    // "pcm_s16le" and its like; A-law and µ-law are PCM by name only.
+    let pcm = codec_name.starts_with("pcm") && !codec_name.ends_with("law");
+    let codec_name = if pcm {
+        "PCM".to_owned()
+    } else {
+        codec_name.to_ascii_uppercase().replace("_", " ")
+    };
+    let lossless = pcm || codec == CODEC_ID_FLAC || codec == CODEC_ID_ALAC;
+    (container, codec_name, lossless)
+}
+
+/// Decodes `path` as [`decode_while`], returning how it's stored.
+fn read(path: &Path, mut each: impl FnMut(&[f32], u32) -> bool) -> Result<FileFormat, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let stream = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
     let mut hint = Hint::new();
@@ -91,6 +120,34 @@ pub fn decode_while(path: &Path, mut each: impl FnMut(&[f32], u32) -> bool) -> R
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(&params, &AudioDecoderOptions::default())
         .map_err(|_| "its audio format isn't supported".to_owned())?;
+    let codec = symphonia::default::get_codecs()
+        .get_audio_decoder(params.codec)
+        .map_or("", |c| c.codec.info.short_name);
+    // PCM's bits are in its name ("pcm_f32le").
+    let pcm_bits: String = codec
+        .strip_prefix("pcm_")
+        .map(|format| format.chars().filter(char::is_ascii_digit).collect())
+        .unwrap_or_default();
+    let float = codec.starts_with("pcm_f");
+    let (container, codec, lossless) = names(format.format_info().short_name, params.codec, codec);
+    let mut stored = FileFormat {
+        extension: path
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_uppercase())
+            .unwrap_or_default(),
+        container,
+        codec,
+        lossless,
+        bits: params
+            .bits_per_sample
+            .or(params.bits_per_coded_sample)
+            .and_then(|bits| u8::try_from(bits).ok())
+            .or_else(|| pcm_bits.parse().ok()),
+        float,
+        kbps: None,
+    };
+    // For the bitrate: the audio's own bytes, without tags and pictures.
+    let (mut bytes, mut seconds) = (0u64, 0f64);
     let mut samples: Vec<f32> = Vec::new();
     let mut stereo: Vec<f32> = Vec::new();
     let mut frames = 0u64;
@@ -121,18 +178,56 @@ pub fn decode_while(path: &Path, mut each: impl FnMut(&[f32], u32) -> bool) -> R
             let (l, r) = (frame[0], frame[channels.min(2) - 1]);
             stereo.extend_from_slice(&[l, r]);
         }
+        bytes += packet.data.len() as u64;
+        seconds += (stereo.len() / 2) as f64 / f64::from(rate);
         frames += (stereo.len() / 2) as u64;
         if frames as f64 > MAX_SECONDS * f64::from(rate) {
             return Err("longer than two hours".into());
         }
         if !each(&stereo, rate) {
-            return Ok(());
+            break;
         }
     }
     if frames == 0 {
         return Err("no audio in it".into());
     }
-    Ok(())
+    stored.kbps = (seconds > 0.0).then(|| {
+        let kbps = (bytes as f64 * 8.0 / seconds / 1_000.0).round() as u32;
+        // The silence an encoder adds isn't counted: 320 kbps would read 321.
+        [96, 128, 160, 192, 224, 256, 320]
+            .into_iter()
+            .find(|usual| !stored.lossless && kbps.abs_diff(*usual) <= 2)
+            .unwrap_or(kbps)
+    });
+    Ok(stored)
+}
+
+/// Checks a file for the Quality Meter: how it's stored, and what its audio
+/// tells about where it comes from.
+pub fn check(path: &Path) -> FileCheckState {
+    let mut analyser: Option<QualityAnalyser> = None;
+    let stored = read(path, |audio, rate| {
+        match &mut analyser {
+            Some(a) if a.sample_rate() == rate => a,
+            _ => analyser.insert(QualityAnalyser::new(rate, Memory::Everything)),
+        }
+        .process(audio);
+        true
+    });
+    match (stored, analyser) {
+        (Ok(format), Some(analyser)) => FileCheckState::Done {
+            format,
+            reading: analyser.reading(),
+        },
+        (Err(reason), _) => FileCheckState::Failed(reason),
+        (Ok(_), None) => FileCheckState::Failed("no audio in it".into()),
+    }
+}
+
+/// A file's name as the check shows it.
+pub fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| "File".to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
 /// Analyses a file as the Tonal Balance Meter would hear it: every frame
@@ -212,8 +307,16 @@ pub struct Job {
     pub parts: Parts,
 }
 
+/// What the background thread is asked for.
+enum Work {
+    Files(Job),
+    Check { meter: usize, path: PathBuf },
+}
+
 /// What the background thread reports.
 pub enum Report {
+    /// A Quality Meter's file is checked.
+    Checked { meter: usize, check: FileCheck },
     /// A file is done: its name and its summary, or why it couldn't be read.
     File {
         meter: usize,
@@ -230,18 +333,31 @@ pub enum Report {
 
 /// The background thread: batches in, reports out, waking the app for each.
 pub struct Uploads {
-    jobs: Sender<Job>,
+    work: Sender<Work>,
     reports: Receiver<Report>,
 }
 
 impl Uploads {
     pub fn start(wake: Arc<dyn Fn() + Send + Sync>) -> Uploads {
-        let (jobs, job_queue) = channel::<Job>();
+        let (work, queue) = channel::<Work>();
         let (report, reports) = channel();
         std::thread::Builder::new()
             .name("audio files".into())
             .spawn(move || {
-                for job in job_queue {
+                for work in queue {
+                    let job = match work {
+                        Work::Files(job) => job,
+                        Work::Check { meter, path } => {
+                            let check = FileCheck {
+                                name: file_name(&path),
+                                state: check(&path),
+                                path,
+                            };
+                            let _ = report.send(Report::Checked { meter, check });
+                            wake();
+                            continue;
+                        }
+                    };
                     for path in &job.files {
                         let result = analyse(path, job.mono_cutoff, job.parts).map(Box::new);
                         let sent = report.send(Report::File {
@@ -262,11 +378,15 @@ impl Uploads {
                 }
             })
             .expect("a thread for audio files");
-        Uploads { jobs, reports }
+        Uploads { work, reports }
     }
 
     pub fn add(&self, job: Job) {
-        let _ = self.jobs.send(job);
+        let _ = self.work.send(Work::Files(job));
+    }
+
+    pub fn check(&self, meter: usize, path: PathBuf) {
+        let _ = self.work.send(Work::Check { meter, path });
     }
 
     pub fn reports(&self) -> impl Iterator<Item = Report> + '_ {
@@ -330,6 +450,53 @@ mod tests {
         std::fs::write(&path, b"not audio at all").unwrap();
         assert!(analyse(&path, 120.0, Parts::Loud).is_err());
         assert!(analyse(&scratch("missing.flac"), 120.0, Parts::Loud).is_err());
+    }
+
+    /// The quality of every audio file in `DASMETER_QUALITY_FILES`, to try
+    /// real encoders: `cargo test -p dasmeter-app quality_of_files -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs a folder of files"]
+    fn quality_of_files() {
+        let folder = std::env::var_os("DASMETER_QUALITY_FILES").expect("DASMETER_QUALITY_FILES");
+        for path in audio_files_in(&[PathBuf::from(folder)]) {
+            let name = file_name(&path);
+            match check(&path) {
+                FileCheckState::Done { format, reading } => {
+                    let f = dasmeter_core::quality::file_findings(&format, &reading);
+                    println!(
+                        "{name:<32} {:<9} {:<28} {:<52} {}",
+                        format!("{:?}", f.tone),
+                        f.headline,
+                        f.facts,
+                        f.detail
+                    );
+                }
+                other => println!("{name:<32} {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_check_reads_how_the_file_is_stored() {
+        let path = scratch("stored.wav");
+        wav(&path, 4.0);
+        let FileCheckState::Done { format, reading } = check(&path) else {
+            panic!("not read");
+        };
+        assert_eq!(
+            (format.container.as_str(), format.codec.as_str()),
+            ("WAV", "PCM")
+        );
+        assert_eq!(
+            (format.bits, format.float, format.lossless),
+            (Some(16), false, true)
+        );
+        assert_eq!(format.kbps, Some(1_411));
+        assert_eq!(reading.sample_rate, 44_100);
+        assert_eq!(reading.bits, Some(dasmeter_analysis::BitDepth::Bits(16)));
+        let bad = scratch("bad.wav");
+        std::fs::write(&bad, b"not audio at all").unwrap();
+        assert!(matches!(check(&bad), FileCheckState::Failed(_)));
     }
 
     #[test]

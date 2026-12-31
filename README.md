@@ -1,10 +1,10 @@
 # Das-Meter
 
-**Live audio Meters for producers: thirteen Meters, two Looks, any colour
+**Live audio Meters for producers: fourteen Meters, two Looks, any colour
 you like.** Das-Meter shows whatever your computer plays, or single tracks
 from your DAW, as Waveform, Spectrum, Spectrogram, Loudness, Stereometer,
-Goniometer, Phase Scope, Cepstrum, Oscilloscope, Tonal Balance, Tuner, Stereo
-Bands and Needle. Put them in a Bar along the edge of your screen or in a
+Goniometer, Phase Scope, Cepstrum, Oscilloscope, Tonal Balance, Tuner,
+Quality, Stereo Bands and Needle. Put them in a Bar along the edge of your screen or in a
 window of their own, and make them look the way you want. It's free and open
 source, for macOS, Windows and Linux.
 
@@ -32,7 +32,7 @@ Every Theme is drawn in one of two **Looks**, and switching is one click in
 
 ## The Meters
 
-Thirteen kinds, as many of each as you like. Right-click any Meter for its
+Fourteen kinds, as many of each as you like. Right-click any Meter for its
 settings.
 
 <table>
@@ -73,6 +73,10 @@ settings.
 <td><b>Tuner</b>: the note large, a cents bar and the pitch, refined from the harmonics to about a cent; A4 adjustable. Fits the Bar.</td>
 </tr>
 <tr>
+<td><img src="docs/images/meter-quality.png" alt="The Quality Meter: not a real WAV, its highs are cut off at 16 kHz"></td>
+<td><b>Quality</b>: is that download a real WAV, or an MP3 in disguise? Drop a file on it to see its real format, sample rate, bits and bitrate, and whether its highs are cut off as an MP3's or AAC's are. It also tells what plays, from your computer or a Send Plugin: like an MP3 at 128 kbps, or like a WAV. (<a href="https://daswerk.github.io/Das-Meter/meters.html#quality">What it can and can't tell</a>.)</td>
+</tr>
+<tr>
 <td><img src="docs/images/meter-stereo-bands.png" alt="Stereo Bands: the low end mono, the highs wide"></td>
 <td><b>Stereo Bands</b>: correlation and width in ten octave bands, 31 Hz to 16 kHz: is the low end mono, and where is the width?</td>
 </tr>
@@ -105,7 +109,7 @@ own scale:
 
 ## Make it yours
 
-**Full Theme customization.** Seven built-in Themes, and every one of them can
+**Full Theme customization.** Ten built-in Themes, and every one of them can
 be changed: its Look, its layout and every colour. Change anything in a
 built-in and it's saved as your own copy, which you can rename. A Preset can
 follow the system's light/dark setting with a pair of Themes, and Themes are
@@ -176,20 +180,43 @@ any of them, so one Meter can stand apart from its Theme:
 - **Pop-outs**: pull any Meter out of the Bar or the window into a window of
   its own, and dock it back.
 - **Window mode**: all Meters in one window, split into resizable panes.
+- **Arrange Meters**: hold ⌘Y (Ctrl+Y on Windows and Linux) and drag a Meter
+  to another place, in the Bar or the window; or switch it on in a Meter's
+  right-click menu (on macOS also in the Window menu).
 - **Multiple displays**: each window remembers its display and comes back to
   it.
+
+![Arranging: the Spectrum picked up, its new place below Stereo Bands lit up](docs/images/arrange.png)
+
+The Bar:
 
 ![The built-in Producing Top-Bar Preset: Waveform, Spectrogram, Loudness Meter, Stereometer and Spectrum in one Bar](docs/images/bar.png)
 
 ## Presets
 
 A **Preset** saves which Meters you see, how they're arranged, their settings
-and their Theme. Changes save on their own; **Edit ▸ Undo** (⌘Z) takes back the last one, and **Revert Preset** all of them.
-Switch with ⌘1–⌘9. Three built-ins, each with its own Theme, get you
+and their Theme. Changes save on their own; **Edit ▸ Undo** (⌘Z) takes back
+the last one, and **Revert Preset** all of them. Switch with ⌘1–⌘9. Three built-ins, each with its own Theme, get you
 started: **Producing Top-Bar 1.0**, **Mixing/Producing 1.0** and
 **Mastering 1.0**.
 
 ![The built-in Mastering Preset: the Spectrum, Tonal Balance below it, then Stereo Bands, Waveform, Loudness Meter and Goniometer](docs/images/mastering.png)
+
+*Mastering 1.0: the Spectrum over Tonal Balance, with Stereo Bands, Waveform,
+Loudness and Goniometer below.*
+
+![Mastering 1.0 with a reference track loaded: the mix's line over the track's range in Tonal Balance, red where there's too much, with the track's waveform below it and A and B to switch between them](docs/images/mastering-song.png)
+
+*The same with a reference track loaded into Tonal Balance: the mix's line
+turns red where it leaves the track's range. **A** and **B** switch between
+your mix and the track, at the same loudness, looping the part you pick on its
+waveform.*
+
+![A Bar along the top of the screen, in greys: Waveform, Spectrogram, Loudness Meter, Stereometer and Spectrum](docs/images/top-bar-gray-midi.png)
+
+*Top-Bar gray midi, Punktmidi's own Bar: a Preset and a Theme you could make
+yourself, starting from Producing Top-Bar 1.0.*
+
 **Export Preset…** writes one `.dasmeter-preset` file with its Theme inside,
 for someone else to import.
 

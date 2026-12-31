@@ -9,6 +9,7 @@ mod loudness;
 mod needle;
 mod oscilloscope;
 mod phase_scope;
+mod quality;
 mod shapes;
 mod smooth;
 mod spectrogram;
@@ -455,6 +456,9 @@ impl MeterRenderer {
                 }
                 MeterView::StereoBands { settings, bands } => {
                     stereo_bands::draw(&mut c, inner, settings, bands)
+                }
+                MeterView::Quality { settings, shown } => {
+                    quality::draw(&mut c, inner, settings, shown)
                 }
                 MeterView::Tuner { settings, reading } => {
                     tuner::draw(&mut c, inner, settings, reading.as_ref())

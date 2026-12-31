@@ -315,7 +315,7 @@ impl CepstrumAnalyser {
             sum += frequency * weight;
             weights += weight;
         }
-        (weights > 0.0).then(|| sum / weights)
+        (weights > 0.0).then_some(sum / weights)
     }
 
     /// Resamples the range into [`POINTS`], keeping each point's highest value.

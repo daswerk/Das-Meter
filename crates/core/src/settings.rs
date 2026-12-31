@@ -208,6 +208,7 @@ impl MeterSettings {
             MeterSettings::Oscilloscope(s) => MeterSettings::Oscilloscope(s.clamped()),
             MeterSettings::TonalBalance(s) => MeterSettings::TonalBalance(s.clamped()),
             MeterSettings::Tuner(s) => MeterSettings::Tuner(s.clamped()),
+            MeterSettings::Quality(_) => self,
             MeterSettings::Needle(s) => MeterSettings::Needle(NeedleMeterSettings {
                 // VU or a PPM; Peak and the K-System have no needle.
                 scale: if s.scale.ballistic() {

@@ -98,7 +98,11 @@ pub fn draw(
         let accent = c.colour(Role::Accent);
         let outline = fraction_of(area, selection);
         let thin = c.px(1.0).max(1.0);
-        c.overlay.rect(outline, accent.faded(0.08));
+        // The box is drawn over the pictures, the zoom window's too: only
+        // what's beside that window shows.
+        for piece in outside(outline, panel) {
+            c.overlay.rect(piece, accent.faded(0.08));
+        }
         for edge in [
             Area {
                 height: thin,
@@ -119,7 +123,9 @@ pub fn draw(
                 ..outline
             },
         ] {
-            c.overlay.rect(edge, accent.faded(0.8));
+            for piece in outside(edge, panel) {
+                c.overlay.rect(piece, accent.faded(0.8));
+            }
         }
     }
     let zoomed = zoom
@@ -145,6 +151,46 @@ fn contains(area: Area, [x, y]: [f32; 2]) -> bool {
 fn frequency_at(plot: Area, (low, high): (f32, f32), at: [f32; 2]) -> Option<f32> {
     let up = (plot.bottom() - at[1]) / plot.height;
     contains(plot, at).then(|| low * (high / low).powf(up))
+}
+
+/// The parts of `area` that `hole` doesn't cover: above, below, left and
+/// right of it.
+fn outside(area: Area, hole: Option<Area>) -> Vec<Area> {
+    let Some(hole) = hole else {
+        return vec![area];
+    };
+    let top = hole.y.clamp(area.y, area.bottom());
+    let bottom = hole.bottom().clamp(top, area.bottom());
+    let left = hole.x.clamp(area.x, area.right());
+    let right = hole.right().clamp(left, area.right());
+    let beside = Area {
+        y: top,
+        height: bottom - top,
+        ..area
+    };
+    [
+        Area {
+            height: top - area.y,
+            ..area
+        },
+        Area {
+            y: bottom,
+            height: area.bottom() - bottom,
+            ..area
+        },
+        Area {
+            width: left - area.x,
+            ..beside
+        },
+        Area {
+            x: right,
+            width: area.right() - right,
+            ..beside
+        },
+    ]
+    .into_iter()
+    .filter(|piece| piece.width > 0.0 && piece.height > 0.0)
+    .collect()
 }
 
 /// `line` across a plot, left out where it would cross `hole`.
@@ -419,6 +465,50 @@ mod tests {
         for at in [[20.0, 100.0], [450.0, 100.0], [200.0, 5.0], [200.0, 315.0]] {
             assert_eq!(frequency_at(PLOT, (20.0, 20_000.0), at), None, "{at:?}");
         }
+    }
+
+    #[test]
+    fn the_box_shows_only_beside_the_zoom_window() {
+        let boxed = Area {
+            x: 100.0,
+            y: 100.0,
+            width: 200.0,
+            height: 100.0,
+        };
+        // Every combination of a window over a corner, an edge, the middle,
+        // all of the box and none of it.
+        for (x, y, width, height) in [
+            (50.0, 50.0, 100.0, 300.0),
+            (50.0, 50.0, 100.0, 100.0),
+            (150.0, 120.0, 50.0, 30.0),
+            (0.0, 0.0, 500.0, 500.0),
+            (400.0, 100.0, 50.0, 50.0),
+        ] {
+            let window = Area {
+                x,
+                y,
+                width,
+                height,
+            };
+            let covered = {
+                let w = (window.right().min(300.0) - x.max(100.0)).max(0.0);
+                let h = (window.bottom().min(200.0) - y.max(100.0)).max(0.0);
+                w * h
+            };
+            let pieces = outside(boxed, Some(window));
+            for piece in &pieces {
+                assert!(
+                    piece.right() <= window.x
+                        || piece.x >= window.right()
+                        || piece.bottom() <= window.y
+                        || piece.y >= window.bottom(),
+                    "{piece:?} is under {window:?}"
+                );
+            }
+            let shown: f32 = pieces.iter().map(|p| p.width * p.height).sum();
+            assert_eq!(shown, 20_000.0 - covered, "{window:?}");
+        }
+        assert_eq!(outside(boxed, None), vec![boxed]);
     }
 
     #[test]

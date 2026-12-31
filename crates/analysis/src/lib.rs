@@ -9,6 +9,7 @@ mod channel_view;
 pub mod loudness;
 pub mod needle;
 pub mod oscilloscope;
+pub mod quality;
 pub mod scales;
 pub mod seconds;
 pub mod signals;
@@ -29,6 +30,7 @@ pub use loudness::{
 };
 pub use needle::{NeedleAnalyser, NeedleReading};
 pub use oscilloscope::{Oscilloscope, OscilloscopeAnalyser, OscilloscopeSettings};
+pub use quality::{BitDepth, QualityAnalyser, QualityReading, Verdict};
 pub use scales::{Ballistics, Scale};
 pub use spectrogram::{SpectrogramAnalyser, SpectrogramSettings};
 pub use spectrum::{

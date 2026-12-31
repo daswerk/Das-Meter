@@ -45,6 +45,14 @@ changing them later would silently move everyone's numbers.
   for the window's coherent gain), the slope pivoted at 1 kHz, a Hann window by
   default.
 
+- **Quality** (the Quality Meter's reading, evidence rather than a
+  measurement): the power of both channels in dB, averaged over the 8192-sample
+  Blackman–Harris windows (longer above 50 kHz) louder than −50 dBFS. A
+  **cut-off** is the steepest place, above 7 kHz, where the level falls by
+  18 dB or more within 400 Hz and stays down above it. The **bits** are the
+  finest step any sample uses over the last three seconds (or the last of a
+  file).
+
 ## How it's checked
 
 - **Every change:** automated tests on signals we generate ourselves at 44.1,
