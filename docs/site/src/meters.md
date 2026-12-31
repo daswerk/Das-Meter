@@ -361,12 +361,27 @@ Without a file it does the same for what plays, over the last ten seconds or
 so. It needs about three seconds of music with some highs. It starts over
 after a second of silence, or when you click it.
 
-What plays has already been decoded, so there's no file format left to read:
-live, the Meter can only show the signs. With System Capture it also hears
-your computer's output, not the song: the sample rate is the output's, a
-44.1 kHz song on a 48 kHz output reads **Upsampled**, and any volume control
-on the way changes the bits (**over 24-bit**). To judge a file,
-check the file.
+It works on whatever the Meter listens to, System Capture or a Send Plugin
+in your DAW, and names the format the audio is like, with its rate and bits:
+
+- **Like MP3 or AAC, 96–128 kbps**: the highs are cut off as they are in such
+  files.
+- **Like MP3, 320 kbps**: cut off around 20 kHz. Some masters are too.
+- **Like WAV or FLAC**: the highs aren't cut off. With **44.1 kHz** after it,
+  the audio was raised from that rate on the way.
+
+What plays has already been decoded, so there's no file name or header left to
+read: it's what the audio is like, not what the file was called. The two ways
+to listen differ:
+
+- **Send Plugin**: the audio as your DAW has it, at the project's sample rate.
+  The bits are only the file's own while nothing before the plugin changes it
+  (a fader, an effect, time stretching).
+- **System Capture**: your computer's output. The sample rate is the output's,
+  whatever the song's was, and any volume control on the way changes the bits
+  (**over 24-bit**).
+
+To judge a file, check the file.
 
 ### What it can't tell
 

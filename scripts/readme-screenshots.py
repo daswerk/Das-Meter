@@ -126,6 +126,7 @@ def main():
     save(flat(shot(mixing, style="look=classic")), "classic.png", 1600)
     save(flat(shot(bar)), "bar.png", 1600)
     save(flat(shot(mastering)), "mastering.png", 1600)
+    save(flat(shot(mastering + "-song")), "mastering-song.png", 1600)
     save(flat(shot("zoom")).crop((0, 0, 2400, 716)), "spectrum-zoom.png", 1600)
 
     # Every Meter alone.

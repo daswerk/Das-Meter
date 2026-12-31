@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use dasmeter_analysis::signals::{frames, pink_noise, stereo};
+use dasmeter_analysis::signals::{frames, low_pass, pink_noise, stereo};
 use dasmeter_core::{AppCore, Decision, Event, LayoutMode, Styling, WindowKey};
 
 use crate::gpu::Gpu;
@@ -297,34 +297,6 @@ fn solo(core: &mut AppCore, kind: &str, now: Duration) -> Result<Duration, Strin
     })
 }
 
-/// `audio` (interleaved stereo) without anything above `cutoff` Hz: what a
-/// lossy encoder leaves.
-fn cut_off(audio: &[f32], cutoff: f32) -> Vec<f32> {
-    use std::f32::consts::{PI, TAU};
-    const TAPS: usize = 301;
-    let f = cutoff / RATE as f32;
-    let taps: Vec<f32> = (0..TAPS)
-        .map(|i| {
-            let n = i as f32 - (TAPS / 2) as f32;
-            let sinc = if n == 0.0 {
-                2.0 * f
-            } else {
-                (TAU * f * n).sin() / (PI * n)
-            };
-            let x = TAU * i as f32 / (TAPS - 1) as f32;
-            sinc * (0.42 - 0.5 * x.cos() + 0.08 * (2.0 * x).cos())
-        })
-        .collect();
-    (0..audio.len().saturating_sub(TAPS * 2))
-        .map(|i| {
-            taps.iter()
-                .zip(audio[i..].iter().step_by(2))
-                .map(|(t, x)| t * x)
-                .sum()
-        })
-        .collect()
-}
-
 /// The Quality Meter alone, having checked a WAV made from an MP3.
 fn quality_file(core: &mut AppCore, now: Duration) -> Result<Duration, String> {
     use dasmeter_core::{FileCheck, FileCheckState, FileFormat};
@@ -333,7 +305,7 @@ fn quality_file(core: &mut AppCore, now: Duration) -> Result<Duration, String> {
         RATE,
         dasmeter_analysis::quality::Memory::Everything,
     );
-    let mut audio = cut_off(&music(8.0), 16_000.0);
+    let mut audio = low_pass(&music(8.0), RATE, 16_000.0);
     for sample in &mut audio {
         *sample = (*sample * 32_768.0).round() / 32_768.0;
     }
@@ -368,6 +340,70 @@ fn quality_file(core: &mut AppCore, now: Duration) -> Result<Duration, String> {
         );
     }
     Ok(now)
+}
+
+/// The README's music darker, with its lows lifted: a Target's song.
+fn darker_music() -> Vec<f32> {
+    let mut state = [0.0f32; 2];
+    music(10.0)
+        .chunks(2)
+        .flat_map(|frame| {
+            let mut out = [0.0f32; 2];
+            for ((s, &x), o) in state.iter_mut().zip(frame).zip(&mut out) {
+                *s += 0.02 * (x - *s);
+                *o = 0.7 * x + 2.0 * *s;
+            }
+            out
+        })
+        .collect()
+}
+
+/// Loads a song from a file into a Tonal Balance Meter's Target.
+fn load_song(core: &mut AppCore, meter: usize, now: Duration) -> Result<(), String> {
+    use dasmeter_analysis::tonal_balance::{FrameAnalyser, Parts, summarise};
+    let mut frames = FrameAnalyser::new(RATE, 120.0);
+    let song = darker_music();
+    frames.process(&song);
+    let summary = summarise(&frames.take_frames(), Parts::Loud).ok_or("no summary")?;
+    let entry = dasmeter_core::TargetSong::new("Reference master", Parts::Loud, &summary)
+        .with_file("/music/reference-master.wav");
+    core.handle(
+        Event::AddTargetSongs {
+            meter,
+            target: "My references",
+            songs: &[entry],
+        },
+        now,
+    );
+    // Its waveform, and a part of it chosen.
+    let peaks = (0..dasmeter_core::OVERVIEW_POINTS)
+        .map(|k| {
+            let stretch = song.len() / dasmeter_core::OVERVIEW_POINTS;
+            song[k * stretch..(k + 1) * stretch]
+                .iter()
+                .fold(0.0f32, |m, x| m.max(x.abs()))
+                .min(1.0)
+        })
+        .collect();
+    let overview = dasmeter_core::SongOverview {
+        seconds: 214.0,
+        peaks,
+    };
+    core.handle(
+        Event::AbOverview {
+            file: "/music/reference-master.wav",
+            overview: &overview,
+        },
+        now,
+    );
+    core.handle(
+        Event::AbRegion {
+            meter,
+            region: Some((96.0, 128.0)),
+        },
+        now,
+    );
+    Ok(())
 }
 
 /// Meters being arranged, the first one held over another: in the Window or
@@ -409,21 +445,7 @@ fn tonal_balance(core: &mut AppCore, variant: &str, now: Duration) -> Result<Dur
         },
         now,
     );
-    // The Target's song: the music darker, with its lows lifted.
-    let darker: Vec<f32> = {
-        let mut state = [0.0f32; 2];
-        music(10.0)
-            .chunks(2)
-            .flat_map(|frame| {
-                let mut out = [0.0f32; 2];
-                for ((s, &x), o) in state.iter_mut().zip(frame).zip(&mut out) {
-                    *s += 0.02 * (x - *s);
-                    *o = 0.7 * x + 2.0 * *s;
-                }
-                out
-            })
-            .collect()
-    };
+    let darker = darker_music();
     core.handle(Event::LearnSong { meter: 0 }, now);
     now = play(core, &darker, now);
     core.handle(
@@ -438,48 +460,7 @@ fn tonal_balance(core: &mut AppCore, variant: &str, now: Duration) -> Result<Dur
     now = play(core, &music(10.0), now);
     // A song from a file as well, picked, and heard (B).
     if variant == "-ab" {
-        use dasmeter_analysis::tonal_balance::{FrameAnalyser, Parts, summarise};
-        let mut frames = FrameAnalyser::new(RATE, 120.0);
-        frames.process(&darker);
-        let summary = summarise(&frames.take_frames(), Parts::Loud).ok_or("no summary")?;
-        let song = dasmeter_core::TargetSong::new("Reference master", Parts::Loud, &summary)
-            .with_file("/music/reference-master.wav");
-        core.handle(
-            Event::AddTargetSongs {
-                meter: 0,
-                target: "My references",
-                songs: &[song],
-            },
-            now,
-        );
-        // Its waveform, a part of it chosen, and B playing in it.
-        let song: Vec<f32> = (0..dasmeter_core::OVERVIEW_POINTS)
-            .map(|k| {
-                let stretch = darker.len() / dasmeter_core::OVERVIEW_POINTS;
-                darker[k * stretch..(k + 1) * stretch]
-                    .iter()
-                    .fold(0.0f32, |m, x| m.max(x.abs()))
-                    .min(1.0)
-            })
-            .collect();
-        let overview = dasmeter_core::SongOverview {
-            seconds: 214.0,
-            peaks: song,
-        };
-        core.handle(
-            Event::AbOverview {
-                file: "/music/reference-master.wav",
-                overview: &overview,
-            },
-            now,
-        );
-        core.handle(
-            Event::AbRegion {
-                meter: 0,
-                region: Some((96.0, 128.0)),
-            },
-            now,
-        );
+        load_song(core, 0, now)?;
         core.handle(Event::ListenB { meter: 0, b: true }, now);
         core.handle(
             Event::AbPosition {
@@ -652,10 +633,11 @@ pub fn render(path: &str, open: Option<&str>) -> Result<(), String> {
         let (w, h) = o.split_once('x')?;
         Some((w.parse::<u32>().ok()? * 2, h.parse::<u32>().ok()? * 2))
     });
-    // "preset-N": the Nth built-in Preset, at its own window or Bar size.
+    // "preset-N": the Nth built-in Preset, at its own window or Bar size;
+    // "preset-N-song" with a song loaded into its Tonal Balance Meter.
     let built_in = open
         .and_then(|o| o.strip_prefix("preset-"))
-        .and_then(|n| n.parse::<usize>().ok())
+        .and_then(|n| n.strip_suffix("-song").unwrap_or(n).parse::<usize>().ok())
         .and_then(|n| dasmeter_core::BuiltIn::ALL.get(n).copied());
     let (width, height) = match (open, custom) {
         (_, Some(size)) => size,
@@ -746,6 +728,13 @@ pub fn render(path: &str, open: Option<&str>) -> Result<(), String> {
                 now,
             );
             core.handle(Event::SwitchPreset { index }, now);
+            if option.ends_with("-song") {
+                let tonal_balance = (0..)
+                    .map_while(|meter| Some((meter, core.meter_settings(meter)?)))
+                    .find(|(_, s)| matches!(s, dasmeter_core::MeterSettings::TonalBalance(_)));
+                let (meter, _) = tonal_balance.ok_or("no Tonal Balance Meter in it")?;
+                load_song(&mut core, meter, now)?;
+            }
             theme_from_env(&mut core, now)?;
             core.handle(Event::StartListening, now);
             core.handle(Event::Pointer(None), now);

@@ -140,7 +140,8 @@ fn too_few_highs(facts: String) -> Findings {
     )
 }
 
-/// What the live reading says.
+/// What the live reading says: which format it's like, as what plays has
+/// already been decoded.
 pub fn live_findings(reading: &QualityReading) -> Findings {
     let bits = match reading.bits {
         Some(BitDepth::Bits(bits)) => format!(" · {bits}-bit"),
@@ -158,35 +159,36 @@ pub fn live_findings(reading: &QualityReading) -> Findings {
         Verdict::TooFewHighs => too_few_highs(facts),
         Verdict::NoCutOff => findings(
             Tone::Good,
-            "No sign of lossy",
-            "The highs aren't cut off",
+            "Like WAV or FLAC",
+            "The highs aren't cut off. Only MP3 or AAC at 256 kbps and up could still hide",
             facts,
         ),
         Verdict::LowRate => low_rate(reading, facts),
         Verdict::MaybeLossy => findings(
             Tone::Doubtful,
-            "Maybe lossy",
-            format!("{}, like an MP3 at 320 kbps", cut_off(reading)),
+            "Like MP3, 320 kbps",
+            format!("{}. Some masters are too", cut_off(reading)),
             facts,
         ),
         Verdict::Lossy { like_kbps } => findings(
             Tone::Bad,
-            "Lossy",
-            format!(
-                "{}, like MP3 or AAC at {}",
-                cut_off(reading),
-                like(like_kbps)
-            ),
+            format!("Like MP3 or AAC, {}", like(like_kbps)),
+            format!("{}, as lossy files are", cut_off(reading)),
             facts,
         ),
+        // A 44.1 kHz song on a 48 kHz output is as good as it was.
         Verdict::Upsampled { from, or_lower } => findings(
-            Tone::Doubtful,
-            "Upsampled",
+            if reading.sample_rate <= 48_000 {
+                Tone::Good
+            } else {
+                Tone::Doubtful
+            },
             format!(
-                "{}, raised to {}",
-                upsampled(from, or_lower),
-                rate(reading.sample_rate)
+                "Like WAV or FLAC, {}{}",
+                rate(from),
+                if or_lower { " or less" } else { "" }
             ),
+            format!("Raised to {} on the way", rate(reading.sample_rate)),
             facts,
         ),
     }

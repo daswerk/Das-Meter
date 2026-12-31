@@ -74,7 +74,7 @@ settings.
 </tr>
 <tr>
 <td><img src="docs/images/meter-quality.png" alt="The Quality Meter: not a real WAV, its highs are cut off at 16 kHz"></td>
-<td><b>Quality</b>: is that download a real WAV, or an MP3 in disguise? Drop a file on it to see its real format, sample rate, bits and bitrate, and whether its highs are cut off as an MP3's or AAC's are. It checks what's playing too. (<a href="https://daswerk.github.io/Das-Meter/meters.html#quality">What it can and can't tell</a>.)</td>
+<td><b>Quality</b>: is that download a real WAV, or an MP3 in disguise? Drop a file on it to see its real format, sample rate, bits and bitrate, and whether its highs are cut off as an MP3's or AAC's are. It also tells what plays, from your computer or a Send Plugin: like an MP3 at 128 kbps, or like a WAV. (<a href="https://daswerk.github.io/Das-Meter/meters.html#quality">What it can and can't tell</a>.)</td>
 </tr>
 <tr>
 <td><img src="docs/images/meter-stereo-bands.png" alt="Stereo Bands: the low end mono, the highs wide"></td>
@@ -204,6 +204,13 @@ started: **Producing Top-Bar 1.0**, **Mixing/Producing 1.0** and
 
 *Mastering 1.0: the Spectrum over Tonal Balance, with Stereo Bands, Waveform,
 Loudness and Goniometer below.*
+
+![Mastering 1.0 with a reference track loaded: the mix's line over the track's range in Tonal Balance, red where there's too much, with the track's waveform below it and A and B to switch between them](docs/images/mastering-song.png)
+
+*The same with a reference track loaded into Tonal Balance: the mix's line
+turns red where it leaves the track's range. **A** and **B** switch between
+your mix and the track, at the same loudness, looping the part you pick on its
+waveform.*
 
 ![A Bar along the top of the screen, in greys: Waveform, Spectrogram, Loudness Meter, Stereometer and Spectrum](docs/images/top-bar-gray-midi.png)
 

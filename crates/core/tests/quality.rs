@@ -3,11 +3,12 @@
 
 use std::time::Duration;
 
+use dasmeter_analysis::signals::{both, low_pass, white_noise};
 use dasmeter_analysis::{BitDepth, QualityReading, Verdict};
 use dasmeter_core::quality::{Tone, file_findings, live_findings};
 use dasmeter_core::{
-    AppCore, Event, FileCheck, FileCheckState, FileFormat, MeterKind, MeterState, MeterView,
-    QualityShown,
+    AppCore, Event, FileCheck, FileCheckState, FileFormat, ListenTo, MeterKind, MeterState,
+    MeterView, QualityShown, SendPlugin, SendPluginState,
 };
 
 const RATE: u32 = 48_000;
@@ -144,6 +145,63 @@ fn it_reads_what_plays_and_a_click_starts_over() {
     assert_eq!(reading.verdict, Verdict::Listening);
 }
 
+/// Whether it's the computer's output or a track in a DAW, the likely format
+/// is named: 16-bit audio cut off at 16 kHz, then the same with its highs.
+#[test]
+fn it_names_the_format_of_what_it_listens_to() {
+    const DAW_RATE: u32 = 44_100;
+    let to_16_bit = |audio: &mut Vec<f32>| {
+        for sample in audio {
+            *sample = (*sample * 32_768.0).round() / 32_768.0;
+        }
+    };
+    for plugin in [false, true] {
+        let rate = if plugin { DAW_RATE } else { RATE };
+        let mut wav = both(&white_noise(rate as usize * 5, -12.0, 7));
+        let mut mp3 = low_pass(&wav, rate, 16_000.0);
+        to_16_bit(&mut wav);
+        to_16_bit(&mut mp3);
+        for (audio, headline) in [
+            (mp3, "Like MP3 or AAC, 96–128 kbps"),
+            (wav, "Like WAV or FLAC"),
+        ] {
+            let mut app = App::listening();
+            if plugin {
+                app.send(Event::SetListenTo(ListenTo::SendPlugins));
+                app.send(Event::SendPlugins(&[SendPlugin {
+                    id: 1,
+                    name: "Master".into(),
+                    colour: 0,
+                    mono: false,
+                    sample_rate: rate,
+                    state: SendPluginState::Live,
+                    outdated: false,
+                    host_pid: 1,
+                }]));
+            }
+            for block in audio.chunks(1_024) {
+                app.now += Duration::from_secs_f64(512.0 / f64::from(rate));
+                app.send(if plugin {
+                    Event::SendPluginAudio {
+                        id: 1,
+                        frames: block,
+                        timing: None,
+                    }
+                } else {
+                    Event::Audio(block)
+                });
+            }
+            let QualityShown::Live(reading) = app.shown() else {
+                panic!("not live");
+            };
+            let f = live_findings(&reading);
+            assert_eq!(f.headline, headline, "plugin: {plugin}");
+            let khz = if plugin { "44.1 kHz" } else { "48 kHz" };
+            assert_eq!(f.facts, format!("{khz} · 16-bit"));
+        }
+    }
+}
+
 #[test]
 fn a_file_is_checked_without_listening_and_a_click_closes_it() {
     let mut app = App::new();
@@ -273,10 +331,26 @@ fn a_real_wav_and_padded_or_raised_ones_are_told_apart() {
 }
 
 #[test]
-fn live_it_never_claims_a_file_is_lossless() {
+fn live_it_names_the_likely_format() {
     let f = live_findings(&reading(Verdict::NoCutOff, None, 16));
-    assert_eq!(f.headline, "No sign of lossy");
+    assert_eq!(f.headline, "Like WAV or FLAC");
     assert_eq!(f.facts, "44.1 kHz · 16-bit");
     let f = live_findings(&reading(LIKE_128, Some(16_000.0), 16));
-    assert_eq!((f.tone, f.headline.as_str()), (Tone::Bad, "Lossy"));
+    assert_eq!(
+        (f.tone, f.headline.as_str()),
+        (Tone::Bad, "Like MP3 or AAC, 96–128 kbps")
+    );
+    // A 44.1 kHz song on a 48 kHz output isn't worse for it.
+    let raised = Verdict::Upsampled {
+        from: 44_100,
+        or_lower: false,
+    };
+    let f = live_findings(&QualityReading {
+        sample_rate: 48_000,
+        ..reading(raised, Some(22_000.0), 24)
+    });
+    assert_eq!(
+        (f.tone, f.headline.as_str()),
+        (Tone::Good, "Like WAV or FLAC, 44.1 kHz")
+    );
 }
