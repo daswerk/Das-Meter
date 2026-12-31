@@ -1,7 +1,7 @@
 //! Window mode: one ordinary window split into panes like a tiling editor,
 //! one Meter per pane, as a split tree.
 
-use crate::layout::{PopOut, Rect};
+use crate::layout::{Place, PopOut, Rect, Side};
 use crate::scene::Frame;
 
 /// How a split divides its area.
@@ -247,6 +247,46 @@ impl Node {
         }
     }
 
+    /// Trades the panes of `a` and `b`.
+    fn swap(&mut self, a: usize, b: usize) {
+        match self {
+            Node::Pane(m) if *m == a => *m = b,
+            Node::Pane(m) if *m == b => *m = a,
+            Node::Pane(_) => {}
+            Node::Split { first, second, .. } => {
+                first.swap(a, b);
+                second.swap(a, b);
+            }
+        }
+    }
+
+    /// Whether `other` has the same panes in the same places, the splits'
+    /// ratios aside.
+    fn same_places(&self, other: &Node) -> bool {
+        match (self, other) {
+            (Node::Pane(a), Node::Pane(b)) => a == b,
+            (
+                Node::Split {
+                    direction,
+                    first,
+                    second,
+                    ..
+                },
+                Node::Split {
+                    direction: other_direction,
+                    first: other_first,
+                    second: other_second,
+                    ..
+                },
+            ) => {
+                direction == other_direction
+                    && first.same_places(other_first)
+                    && second.same_places(other_second)
+            }
+            _ => false,
+        }
+    }
+
     /// Sets the ratio of the split at `id`, keeping each side at least [`MIN_RATIO`].
     pub fn set_ratio(&mut self, id: SplitId, ratio: f32) -> bool {
         if ratio.is_nan() {
@@ -348,6 +388,36 @@ impl WindowLayout {
         let before = self.pop_outs.len();
         self.pop_outs.retain(|p| p.meter != meter);
         self.pop_outs.len() != before
+    }
+
+    /// Moves `meter`'s pane onto `onto`'s: into half of it on one side, or
+    /// the two trade places. Both have to be in the window. Returns whether
+    /// anything moved.
+    pub fn move_meter(&mut self, meter: usize, onto: usize, place: Place) -> bool {
+        if meter == onto || !self.in_window(meter) || !self.in_window(onto) {
+            return false;
+        }
+        let mut tree = self.tree.clone();
+        match place {
+            Place::Swap => tree.swap(meter, onto),
+            Place::Beside(side) => {
+                let direction = match side {
+                    Side::Left | Side::Right => Direction::SideBySide,
+                    Side::Above | Side::Below => Direction::Stacked,
+                };
+                if !tree.close_pane(meter)
+                    || !tree.split_pane_beside(onto, direction, meter, side.first())
+                {
+                    return false;
+                }
+            }
+        }
+        // Dropped back where it already is: its split keeps its ratio.
+        if tree.same_places(&self.tree) {
+            return false;
+        }
+        self.tree = tree;
+        true
     }
 
     /// Closes the pane showing `meter`. The window keeps at least one.

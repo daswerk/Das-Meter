@@ -19,14 +19,14 @@ use dasmeter_core::layout::NO_RESERVE_SPACE_ON_MACOS;
 use dasmeter_core::settings::{self as limits, MEASUREMENTS_NOTE, MEASUREMENTS_URL};
 use dasmeter_core::tonal_balance as limits_tonal;
 use dasmeter_core::{
-    BigReading, Card, CepstrumMeterSettings, Colour, CycleLength, Direction, Edge, Event,
-    GoniometerMeterSettings, LayoutMode, LineWeight, ListenTo, Look, LoudnessMeterSettings,
-    LufsBar, MeterKind, MeterScene, MeterSettings, MeterState, NeedleMeterSettings,
-    OscilloscopeMeterSettings, Palette, PhaseScopeMeterSettings, Platform, Role, Scene, ScreenMode,
-    SpectrogramMeterSettings, SpectrumColouring, SpectrumMeterSettings, Steadiness,
-    StereoBandsMeterSettings, StereoDrawing, StereometerMeterSettings, TargetPick,
-    TonalBalanceMeterSettings, TonalView, TunerMeterSettings, WaveformColouring,
-    WaveformMeterSettings, WindowKey,
+    ArrangeScene, BigReading, Card, CepstrumMeterSettings, Colour, CycleLength, Direction, Edge,
+    Event, GoniometerMeterSettings, LayoutMode, LineWeight, ListenTo, Look, LoudnessMeterSettings,
+    LufsBar, MeterKind, MeterScene, MeterSettings, MeterState, MeterView, NeedleMeterSettings,
+    OscilloscopeMeterSettings, Palette, PhaseScopeMeterSettings, Platform, QualityMeterSettings,
+    QualityShown, Role, Scene, ScreenMode, SpectrogramMeterSettings, SpectrumColouring,
+    SpectrumMeterSettings, Steadiness, StereoBandsMeterSettings, StereoDrawing,
+    StereometerMeterSettings, TargetPick, TonalBalanceMeterSettings, TonalView, TunerMeterSettings,
+    WaveformColouring, WaveformMeterSettings, WindowKey, WindowScene,
 };
 use egui::{Color32, RichText, Slider};
 
@@ -88,6 +88,10 @@ pub enum Request {
     },
     /// Ask for an audio file to compare in place of the live Source.
     CompareFile {
+        meter: usize,
+    },
+    /// Ask for an audio file to check on a Quality Meter.
+    CheckFile {
         meter: usize,
     },
     /// Clear the list of files that couldn't be read.
@@ -1527,6 +1531,45 @@ fn stereo_bands_basic(ui: &mut egui::Ui, s: &mut StereoBandsMeterSettings) -> bo
     )
 }
 
+fn quality_basic(ui: &mut egui::Ui, s: &mut QualityMeterSettings) -> bool {
+    ui.add(Toggle::new(&mut s.show_spectrum, "Spectrum"))
+        .on_hover_text("The averaged spectrum, with a line where it's cut off")
+        .changed()
+}
+
+/// "Check a file…" on a Quality Meter, and the way back from one.
+fn check_file_items(ui: &mut egui::Ui, meter: &MeterScene, actions: &mut Actions) {
+    if !matches!(meter.settings, MeterSettings::Quality(_)) {
+        return;
+    }
+    if ui
+        .button("Check a file…")
+        .on_hover_text(
+            "Read a file's real format and look for signs that it was an MP3 before; \
+             a file can also be dropped on the Meter",
+        )
+        .clicked()
+    {
+        actions
+            .requests
+            .push(Request::CheckFile { meter: meter.meter });
+        actions.push(Event::CloseMenu);
+    }
+    let checked = matches!(
+        &meter.state,
+        MeterState::Live(MeterView::Quality {
+            shown: QualityShown::File(_),
+            ..
+        })
+    );
+    if checked && ui.button("Back to what's playing").clicked() {
+        actions.push(Event::CheckFile {
+            meter: meter.meter,
+            check: None,
+        });
+    }
+}
+
 fn tuner_basic(ui: &mut egui::Ui, s: &mut TunerMeterSettings) -> bool {
     ui.add(
         Slider::new(&mut s.a4, limits::TUNER_A4.0..=limits::TUNER_A4.1)
@@ -1859,6 +1902,7 @@ fn basic(ui: &mut egui::Ui, meter: usize, settings: MeterSettings, actions: &mut
         MeterSettings::Oscilloscope(w) => oscilloscope_basic(ui, w),
         MeterSettings::TonalBalance(w) => tonal_balance_basic(ui, w),
         MeterSettings::Tuner(w) => tuner_basic(ui, w),
+        MeterSettings::Quality(w) => quality_basic(ui, w),
         MeterSettings::StereoBands(w) => stereo_bands_basic(ui, w),
         MeterSettings::Needle(w) => needle_basic(ui, w),
         MeterSettings::Goniometer(w) => goniometer_basic(ui, w),
@@ -1887,7 +1931,10 @@ fn advanced(ui: &mut egui::Ui, meter: usize, settings: MeterSettings, actions: &
         MeterSettings::Oscilloscope(_) => false, // all in the basics
         MeterSettings::TonalBalance(w) => tonal_balance_advanced(ui, w),
         MeterSettings::Tuner(w) => tuner_advanced(ui, w),
-        MeterSettings::StereoBands(_) | MeterSettings::Needle(_) => false, // all in the basics
+        // All in the basics.
+        MeterSettings::StereoBands(_) | MeterSettings::Needle(_) | MeterSettings::Quality(_) => {
+            false
+        }
         MeterSettings::Goniometer(w) => goniometer_advanced(ui, w),
     };
     if changed {
@@ -2157,6 +2204,7 @@ fn kind_label(kind: MeterKind) -> &'static str {
         MeterKind::Oscilloscope => "Oscilloscope",
         MeterKind::TonalBalance => "Tonal Balance",
         MeterKind::Tuner => "Tuner",
+        MeterKind::Quality => "Quality",
         MeterKind::StereoBands => "Stereo Bands",
         MeterKind::Needle => "Needle Meter",
         MeterKind::Goniometer => "Goniometer",
@@ -2268,6 +2316,33 @@ fn placement_item(ui: &mut egui::Ui, scene: &Scene, meter: usize, actions: &mut 
     }
 }
 
+/// "Arrange Meters": switches dragging the Meters around on or off.
+fn arrange_item(ui: &mut egui::Ui, scene: &Scene, actions: &mut Actions) {
+    let several = scene
+        .windows
+        .iter()
+        .any(|w| matches!(w.key, WindowKey::Bar | WindowKey::Main) && w.meters.len() > 1);
+    let shortcut = if cfg!(target_os = "macos") {
+        "⌘Y"
+    } else {
+        "Ctrl+Y"
+    };
+    let label = if scene.arranging {
+        "Done arranging"
+    } else {
+        "Arrange Meters"
+    };
+    if ui
+        .add_enabled(several || scene.arranging, egui::Button::new(label))
+        .on_hover_text(format!(
+            "Drag the Meters to other places. {shortcut} does it too: tap it, or hold it while you drag"
+        ))
+        .clicked()
+    {
+        actions.push(Event::SetArranging(!scene.arranging));
+    }
+}
+
 /// The quiet note about displays that aren't connected, with Keep here.
 fn missing_displays_note(ui: &mut egui::Ui, scene: &Scene, actions: &mut Actions) {
     if scene.missing_displays.is_empty() {
@@ -2314,12 +2389,89 @@ fn menu_contents(ui: &mut egui::Ui, scene: &Scene, meter: usize, actions: &mut A
     overlay_item(ui, scene, meter_scene, actions);
     widgets::section(ui, "Display");
     basic(ui, meter, meter_scene.settings, actions);
+    check_file_items(ui, meter_scene, actions);
     spectrum_extras(ui, scene, meter_scene, actions);
     target_items(ui, scene, meter_scene, actions);
     widgets::section(ui, "Meter");
     placement_item(ui, scene, meter, actions);
+    arrange_item(ui, scene, actions);
     if ui.button("Settings…").clicked() {
         actions.push(Event::ShowSettings(true));
+    }
+}
+
+/// Over the Meters while they're arranged: each one's name in a frame, the
+/// held one dimmed, and where it would land.
+fn arrange_overlay(
+    ctx: &egui::Context,
+    scene: &Scene,
+    window: &WindowScene,
+    arrange: &ArrangeScene,
+) {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Middle,
+        egui::Id::new("arrange meters"),
+    ));
+    let screen = ctx.content_rect();
+    let styling = scene.theme.styling;
+    let rect_of = |frame| {
+        let area =
+            crate::painter::meter_area(frame, (screen.width(), screen.height()), styling.gap);
+        egui::Rect::from_min_size(
+            screen.min + egui::vec2(area.x, area.y),
+            egui::vec2(area.width, area.height),
+        )
+    };
+    let accent = colour32(scene.palette[Role::Accent]);
+    let text = colour32(scene.palette[Role::Text]);
+    let panel = colour32(scene.palette[Role::Panel]);
+    let solid = panel.to_opaque();
+    let radius = styling.corner_radius.clamp(2.0, 12.0);
+    for meter in &window.meters {
+        let rect = rect_of(meter.frame);
+        let held = arrange.held == Some(meter.meter);
+        painter.rect_filled(
+            rect,
+            radius,
+            panel.gamma_multiply(if held { 0.8 } else { 0.35 }),
+        );
+        painter.rect_stroke(
+            rect,
+            radius,
+            egui::Stroke::new(1.0, text.gamma_multiply(if held { 0.6 } else { 0.25 })),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if let Some(landing) = arrange.landing {
+        let rect = rect_of(landing);
+        painter.rect_filled(rect, radius, accent.gamma_multiply(0.35));
+        painter.rect_stroke(
+            rect,
+            radius,
+            egui::Stroke::new(2.0, accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    for meter in &window.meters {
+        let rect = rect_of(meter.frame);
+        let label = painter.layout_no_wrap(
+            kind_name(&meter.settings).to_owned(),
+            egui::FontId::proportional(13.0),
+            text,
+        );
+        let plate =
+            egui::Rect::from_center_size(rect.center(), label.size() + egui::vec2(20.0, 10.0));
+        if plate.width() > rect.width() || plate.height() > rect.height() {
+            continue;
+        }
+        painter.rect_filled(plate, plate.height() / 2.0, solid);
+        painter.rect_stroke(
+            plate,
+            plate.height() / 2.0,
+            egui::Stroke::new(1.0, text.gamma_multiply(0.3)),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(plate.min + egui::vec2(10.0, 5.0), label, text);
     }
 }
 
@@ -2327,6 +2479,11 @@ fn menu_contents(ui: &mut egui::Ui, scene: &Scene, meter: usize, actions: &mut A
 /// Target picker and Low end zoom, on its title line, when it has room.
 fn meter_controls(ctx: &egui::Context, scene: &Scene, key: WindowKey, actions: &mut Actions) {
     let Some(window) = scene.windows.iter().find(|w| w.key == key) else {
+        return;
+    };
+    // While arranging, a press picks up the Meter, not what's drawn on it.
+    if let Some(arrange) = &window.arrange {
+        arrange_overlay(ctx, scene, window, arrange);
         return;
     };
     let size = ctx.content_rect().size();
@@ -3348,6 +3505,13 @@ fn meter_roles(settings: &MeterSettings) -> &'static [Role] {
         MeterSettings::Oscilloscope(_) => &[Role::OscilloscopeTrace, Role::OscilloscopeSecond],
         MeterSettings::TonalBalance(_) => TONAL_BALANCE_ROLES,
         MeterSettings::Tuner(_) => &[Role::TunerInTune, Role::TunerOff],
+        MeterSettings::Quality(_) => &[
+            Role::CorrelationPositive,
+            Role::TunerOff,
+            Role::CorrelationNegative,
+            Role::SpectrumLine,
+            Role::SpectrumFill,
+        ],
         MeterSettings::Needle(_) => &[Role::Text, Role::LoudnessCounter],
         MeterSettings::StereoBands(_) => &[
             Role::CorrelationPositive,

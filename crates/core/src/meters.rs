@@ -4,13 +4,15 @@ use std::time::Duration;
 
 use dasmeter_analysis::{
     CepstrumAnalyser, CepstrumSettings, ChannelView, LoudnessAnalyser, LoudnessSettings,
-    NeedleAnalyser, Oscilloscope, OscilloscopeAnalyser, OscilloscopeSettings, SpectrogramAnalyser,
-    SpectrogramSettings, Spectrum, SpectrumAnalyser, SpectrumSettings, StereoBandsAnalyser,
-    StereoReadings, StereoView, StereometerAnalyser, StereometerSettings, TunerAnalyser,
-    WaveformAnalyser, WaveformColumn, WaveformSettings, note_name, tonal_balance::Summary,
+    NeedleAnalyser, Oscilloscope, OscilloscopeAnalyser, OscilloscopeSettings, QualityAnalyser,
+    QualityReading, SpectrogramAnalyser, SpectrogramSettings, Spectrum, SpectrumAnalyser,
+    SpectrumSettings, StereoBandsAnalyser, StereoReadings, StereoView, StereometerAnalyser,
+    StereometerSettings, TunerAnalyser, WaveformAnalyser, WaveformColumn, WaveformSettings,
+    note_name, tonal_balance::Summary,
 };
 
 use crate::phase_scope::{PhaseScope, PhaseScopeView};
+use crate::quality::{FileCheck, FileCheckState, QualityMeterSettings};
 use crate::scene::{Level, LoudnessDisplay};
 use crate::sources::Timing;
 use crate::tonal_balance::{TonalBalanceAnalyser, TonalBalanceMeterSettings};
@@ -432,6 +434,14 @@ impl Default for TunerMeterSettings {
     }
 }
 
+/// What the Quality Meter is about.
+#[derive(Clone, Debug, PartialEq)]
+pub enum QualityShown {
+    Live(QualityReading),
+    /// A file checked in place of what plays.
+    File(Box<FileCheck>),
+}
+
 /// What the Tuner shows: the note with its cents (to 1) and the pitch (to 0.1 Hz).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TunerDisplay {
@@ -557,6 +567,7 @@ pub enum MeterSettings {
     Oscilloscope(OscilloscopeMeterSettings),
     TonalBalance(TonalBalanceMeterSettings),
     Tuner(TunerMeterSettings),
+    Quality(QualityMeterSettings),
     StereoBands(StereoBandsMeterSettings),
     Needle(NeedleMeterSettings),
     Goniometer(GoniometerMeterSettings),
@@ -575,13 +586,14 @@ pub enum MeterKind {
     Oscilloscope,
     TonalBalance,
     Tuner,
+    Quality,
     StereoBands,
     Needle,
     Goniometer,
 }
 
 impl MeterKind {
-    pub const ALL: [MeterKind; 13] = [
+    pub const ALL: [MeterKind; 14] = [
         MeterKind::Waveform,
         MeterKind::Spectrum,
         MeterKind::Loudness,
@@ -592,6 +604,7 @@ impl MeterKind {
         MeterKind::Oscilloscope,
         MeterKind::TonalBalance,
         MeterKind::Tuner,
+        MeterKind::Quality,
         MeterKind::StereoBands,
         MeterKind::Needle,
         MeterKind::Goniometer,
@@ -620,6 +633,7 @@ impl MeterSettings {
                 MeterSettings::TonalBalance(TonalBalanceMeterSettings::default())
             }
             MeterKind::Tuner => MeterSettings::Tuner(TunerMeterSettings::default()),
+            MeterKind::Quality => MeterSettings::Quality(QualityMeterSettings::default()),
             MeterKind::StereoBands => {
                 MeterSettings::StereoBands(StereoBandsMeterSettings::default())
             }
@@ -640,6 +654,7 @@ impl MeterSettings {
             MeterSettings::Oscilloscope(_) => MeterKind::Oscilloscope,
             MeterSettings::TonalBalance(_) => MeterKind::TonalBalance,
             MeterSettings::Tuner(_) => MeterKind::Tuner,
+            MeterSettings::Quality(_) => MeterKind::Quality,
             MeterSettings::StereoBands(_) => MeterKind::StereoBands,
             MeterSettings::Needle(_) => MeterKind::Needle,
             MeterSettings::Goniometer(_) => MeterKind::Goniometer,
@@ -659,6 +674,7 @@ impl MeterSettings {
             MeterSettings::Oscilloscope(_) => "Oscilloscope",
             MeterSettings::TonalBalance(_) => "Tonal Balance",
             MeterSettings::Tuner(_) => "Tuner",
+            MeterSettings::Quality(_) => "Quality",
             MeterSettings::StereoBands(_) => "Stereo Bands",
             MeterSettings::Needle(_) => "Needle Meter",
             MeterSettings::Goniometer(_) => "Goniometer",
@@ -791,6 +807,10 @@ pub enum MeterView {
         /// Where the pointer is over the Meter (0–1 each way across its
         /// frame), if it is: the curves show the frequency and note under it.
         pointer: Option<[f32; 2]>,
+    },
+    Quality {
+        settings: QualityMeterSettings,
+        shown: QualityShown,
     },
     Tuner {
         settings: TunerMeterSettings,
@@ -930,6 +950,7 @@ enum Analyser {
     Oscilloscope(Box<OscilloscopeAnalyser>),
     TonalBalance(Box<TonalBalanceAnalyser>),
     Tuner(Box<TunerAnalyser>),
+    Quality(Box<QualityAnalyser>),
     StereoBands(Box<StereoBandsAnalyser>),
     Needle(Box<NeedleAnalyser>),
 }
@@ -952,6 +973,8 @@ pub(crate) struct Meter {
     /// last fed (it's dropped once B stops coming).
     b_spectrum: Option<Box<SpectrumAnalyser>>,
     b_fed_at: Option<Duration>,
+    /// A Quality Meter's checked file, shown until it's clicked away.
+    file_check: Option<Box<FileCheck>>,
 }
 
 /// B's layer goes once B's song hasn't come for this long.
@@ -1050,6 +1073,7 @@ impl Meter {
             overlay_spectrum: None,
             b_spectrum: None,
             b_fed_at: None,
+            file_check: None,
         }
     }
 
@@ -1205,13 +1229,48 @@ impl Meter {
         }
     }
 
-    /// Clears a Loudness Meter's integrated LUFS, LRA and maxima. Other Meters
-    /// have nothing to reset; returns whether this one did.
-    pub fn reset(&mut self) -> bool {
-        let Some(Analyser::Loudness(a)) = &mut self.analyser else {
+    /// Shows a file's check in place of what plays on a Quality Meter, or
+    /// (`None`) what plays again. A result only counts for the file being
+    /// read: the user may have closed it. Returns whether it changed.
+    pub fn check_file(&mut self, check: Option<FileCheck>) -> bool {
+        if !matches!(self.settings, MeterSettings::Quality(_)) {
             return false;
+        }
+        let shown = self.file_check.as_deref();
+        let wanted = match &check {
+            None => shown.is_some(),
+            Some(check) => {
+                check.state == FileCheckState::Reading
+                    || shown
+                        .is_some_and(|s| s.state == FileCheckState::Reading && s.name == check.name)
+            }
         };
-        a.reset();
+        if wanted {
+            self.file_check = check.map(Box::new);
+        }
+        wanted
+    }
+
+    /// The file being shown in place of what plays, if any. It needs no Source.
+    pub fn file_view(&self) -> Option<MeterView> {
+        let MeterSettings::Quality(settings) = self.settings else {
+            return None;
+        };
+        Some(MeterView::Quality {
+            settings,
+            shown: QualityShown::File(self.file_check.clone()?),
+        })
+    }
+
+    /// Clears a Loudness Meter's integrated LUFS, LRA and maxima, or starts a
+    /// Quality Meter's reading over. Other Meters have nothing to reset;
+    /// returns whether this one did.
+    pub fn reset(&mut self) -> bool {
+        match &mut self.analyser {
+            Some(Analyser::Loudness(a)) => a.reset(),
+            Some(Analyser::Quality(a)) => a.reset(),
+            _ => return false,
+        }
         self.view = None;
         true
     }
@@ -1356,6 +1415,9 @@ impl Meter {
     pub fn set_settings(&mut self, settings: MeterSettings) {
         let sample_rate = self.sample_rate();
         let same_kind = std::mem::discriminant(&settings) == std::mem::discriminant(&self.settings);
+        if !same_kind {
+            self.file_check = None;
+        }
         // A new frequency or level range would move the zoomed box: close it.
         let same_analysis = match (self.settings, settings) {
             (MeterSettings::Spectrum(a), MeterSettings::Spectrum(b)) => a.analysis == b.analysis,
@@ -1401,6 +1463,7 @@ impl Meter {
             }
             (Some(Analyser::Cepstrum(a)), MeterSettings::Cepstrum(s)) => a.set_settings(s.analysis),
             (Some(Analyser::Tuner(a)), MeterSettings::Tuner(s)) => a.set_settings(s.analysis),
+            (Some(Analyser::Quality(_)), MeterSettings::Quality(_)) => {} // only drawing
             (Some(Analyser::Needle(a)), MeterSettings::Needle(s)) => {
                 if a.differs(s.scale, s.vu_reference, s.mono) {
                     **a = NeedleAnalyser::new(sample_rate, s.scale, s.vu_reference, s.mono);
@@ -1434,6 +1497,7 @@ impl Meter {
             Analyser::Stereometer(a) => a.sample_rate(),
             Analyser::Cepstrum(a) => a.sample_rate(),
             Analyser::Tuner(a) => a.sample_rate(),
+            Analyser::Quality(a) => a.sample_rate(),
             Analyser::StereoBands(a) => a.sample_rate(),
             Analyser::Needle(a) => a.sample_rate(),
             Analyser::Spectrogram(a) => a.sample_rate(),
@@ -1451,6 +1515,11 @@ impl Meter {
     /// block's first frame if it says.
     pub fn process_timed(&mut self, frames: &[f32], timing: Option<Timing>) {
         match &mut self.analyser {
+            Some(Analyser::Quality(a)) => {
+                if !a.process(frames) {
+                    return;
+                }
+            }
             Some(Analyser::PhaseScope(a)) => {
                 // It only looks different once a Cycle is added.
                 if !a.process(frames, timing) {
@@ -1794,6 +1863,10 @@ fn analyser(sample_rate: u32, settings: &MeterSettings) -> Analyser {
             s.vu_reference,
             s.mono,
         ))),
+        MeterSettings::Quality(_) => Analyser::Quality(Box::new(QualityAnalyser::new(
+            sample_rate,
+            dasmeter_analysis::quality::Memory::Recent,
+        ))),
         MeterSettings::Tuner(s) => {
             Analyser::Tuner(Box::new(TunerAnalyser::new(sample_rate, s.analysis)))
         }
@@ -1957,6 +2030,18 @@ fn build_view(
                         width: b.width.map(|w| round_to(w, 0.01)),
                     })
                     .collect(),
+            }
+        }
+        (Analyser::Quality(a), MeterSettings::Quality(settings)) => {
+            let mut reading = a.reading();
+            // To what can be seen, so a steady reading leaves the scene alone.
+            reading.seconds = reading.seconds.round();
+            for level in &mut reading.levels {
+                *level = round_to(*level, 0.5);
+            }
+            MeterView::Quality {
+                settings,
+                shown: QualityShown::Live(reading),
             }
         }
         (Analyser::Tuner(a), MeterSettings::Tuner(settings)) => MeterView::Tuner {

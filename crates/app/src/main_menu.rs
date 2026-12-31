@@ -31,6 +31,8 @@ pub enum Command {
     Uninstall,
     /// Launch at Login switched on or off.
     LaunchAtLogin(bool),
+    /// Window ▸ Arrange Meters, clicked or as ⌘Y.
+    Arrange,
     /// Bring the app's windows forward (the menu bar icon).
     ShowWindows,
     /// Edit ▸ Undo (⌘Z), or Redo (⇧⌘Z): the text being typed, else the
@@ -47,6 +49,7 @@ pub struct MainMenu {
     help: MenuId,
     donate: MenuId,
     float_on_top: CheckMenuItem,
+    arrange: CheckMenuItem,
     keep_here: MenuItem,
     bar_mode: CheckMenuItem,
     window_mode: CheckMenuItem,
@@ -73,7 +76,7 @@ pub struct MainMenu {
     tray_settings: MenuItem,
     shown_toggles: Option<(bool, bool)>,
     clicks: mpsc::Receiver<MenuId>,
-    shown: Option<(ListenTo, LayoutMode, bool)>,
+    shown: Option<(ListenTo, LayoutMode, bool, bool)>,
 }
 
 impl MainMenu {
@@ -90,6 +93,12 @@ impl MainMenu {
         let help = MenuItem::new("Das-Meter Help", true, None);
         let donate = MenuItem::new("Support Das-Meter…", true, None);
         let float_on_top = CheckMenuItem::new("Float on Top", true, false, None);
+        let arrange = CheckMenuItem::new(
+            "Arrange Meters",
+            true,
+            false,
+            Some(Accelerator::new(Modifiers::META, Code::KeyY)),
+        );
         let keep_here = MenuItem::new("Keep Windows Here", false, None);
         let bar_mode = CheckMenuItem::new("Bar Mode", true, true, None);
         let window_mode = CheckMenuItem::new("Window Mode", true, false, None);
@@ -140,6 +149,7 @@ impl MainMenu {
                 &bar_mode,
                 &window_mode,
                 &PredefinedMenuItem::separator(),
+                &arrange,
                 &float_on_top,
                 &keep_here,
                 &PredefinedMenuItem::separator(),
@@ -212,6 +222,7 @@ impl MainMenu {
             help: help.id().clone(),
             donate: donate.id().clone(),
             float_on_top,
+            arrange,
             keep_here,
             presets,
             preset_items: Vec::new(),
@@ -267,6 +278,8 @@ impl MainMenu {
                     // The Bar's screen button (on macOS only Float on top and
                     // Normal window), or the Window's Always on top.
                     Some(Command::Core(Event::ToggleOnTop))
+                } else if id == *self.arrange.id() {
+                    Some(Command::Arrange)
                 } else if id == *self.keep_here.id() {
                     Some(Command::Core(Event::KeepHere))
                 } else if id == *self.bar_mode.id() {
@@ -392,16 +405,24 @@ impl MainMenu {
         self.revert.set_enabled(presets.can_revert);
     }
 
-    /// Ticks the Listen to item the app core is on, and Float on Top when the
-    /// Bar floats. (A click on a check item toggles it on its own, so this runs
+    /// Ticks the Listen to item the app core is on, Float on Top when the
+    /// Bar floats, and Arrange Meters while they're arranged. (A click on a check item toggles it on its own, so this runs
     /// after every click too.)
-    pub fn show(&mut self, listen_to: ListenTo, mode: LayoutMode, float_on_top: bool, force: bool) {
-        let shown = (listen_to, mode, float_on_top);
+    pub fn show(
+        &mut self,
+        listen_to: ListenTo,
+        mode: LayoutMode,
+        float_on_top: bool,
+        arranging: bool,
+        force: bool,
+    ) {
+        let shown = (listen_to, mode, float_on_top, arranging);
         if self.shown == Some(shown) && !force {
             return;
         }
         self.shown = Some(shown);
         self.float_on_top.set_checked(float_on_top);
+        self.arrange.set_checked(arranging);
         self.bar_mode.set_checked(mode == LayoutMode::Bar);
         self.window_mode.set_checked(mode == LayoutMode::Window);
         self.system_capture

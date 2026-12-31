@@ -83,6 +83,18 @@ fn work_area(_monitor: &MonitorHandle) -> Option<[i32; 4]> {
     None
 }
 
+/// Where the pointer is in the window, in logical px from its content's top
+/// left. winit doesn't tell while a file is being dragged in.
+#[cfg(windows)]
+pub fn pointer_in(window: &winit::window::Window) -> Option<[f32; 2]> {
+    let mut at = windows::Win32::Foundation::POINT::default();
+    // SAFETY: `at` is a valid POINT to write to.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) }.ok()?;
+    let origin = window.inner_position().ok()?;
+    let scale = window.scale_factor();
+    Some([at.x - origin.x, at.y - origin.y].map(|px| (f64::from(px) / scale) as f32))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -76,6 +76,18 @@ _Avoid_: Genre curve, preset, profile
 The Meter that shows the pitch the Cepstrum finds as a note and how many cents it is off.
 _Avoid_: Pitch meter
 
+**Quality Meter**:
+The Meter that shows how good the audio really is: its sample rate, the bits really used, and signs that it was lossy (an MP3 or AAC) or had a lower sample rate before, from its Cut-off. Live, or for one file (a File check).
+_Avoid_: Fake detector, format meter, bitrate meter
+
+**Cut-off**:
+The frequency where a spectrum ends in a cliff with nothing above it, as lossy encoders and low sample rates leave it.
+_Avoid_: Crossover (that's a filter's setting), bandwidth
+
+**File check**:
+A file looked at on a Quality Meter in place of what plays: how it's really stored, and what its audio tells about where it came from.
+_Avoid_: Upload, scan
+
 **Needle Meter**:
 The Meter with a classic needle per channel (or one on the mono sum) on a VU or PPM Scale, with an overload lamp.
 _Avoid_: VU Meter (VU is one of its Scales), analog meter
@@ -121,6 +133,10 @@ _Avoid_: Dock, strip, toolbar
 **Pop-out**:
 A single Meter taken out of the Bar, or out of Window mode's window, into its own window; it can be docked back.
 _Avoid_: Detached Meter, floating window
+
+**Arrange Meters**:
+The state in which dragging a Meter moves it: before or after another one in the Bar; beside another one, or trading places with it, in Window mode. On while ⌘Y is held, or until it's switched off.
+_Avoid_: Edit mode, layout mode
 
 **Window mode**:
 The layout where all Meters share one ordinary window, split into resizable panes; single ones can be Pop-outs.

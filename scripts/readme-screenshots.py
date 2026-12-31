@@ -2,7 +2,11 @@
 """Renders the README's screenshots into docs/images with the app's own
 offscreen snapshot mode (`das-meter --render-snapshot`), then labels and
 combines them. Build first: `cargo build --release --bin das-meter`.
-Needs Pillow (`pip install pillow`)."""
+Needs Pillow (`pip install pillow`).
+
+top-bar-gray-midi.png isn't made here: it's a Preset of Punktmidi's own, drawn
+with DASMETER_PRESET=<its file> DASMETER_THEMES=<themes folder> and the option
+`preset-file@1512x113`."""
 
 import os
 import subprocess
@@ -33,10 +37,11 @@ def read_pam(path):
     return Image.frombytes("RGBA", (w, h), body[: w * h * 4])
 
 
-def shot(option, theme=None, style=None, override=None, classic=False):
+def shot(option, theme=None, style=None, override=None, classic=False, arrange=False):
     """One snapshot, as an RGBA image."""
     env = dict(os.environ, HOME=os.path.join(WORK, "home"))
-    for key in ("DASMETER_THEME", "DASMETER_STYLE", "DASMETER_OVERRIDE", "DASMETER_CLASSIC"):
+    for key in ("DASMETER_THEME", "DASMETER_STYLE", "DASMETER_OVERRIDE", "DASMETER_CLASSIC",
+                "DASMETER_ARRANGE"):
         env.pop(key, None)
     if theme:
         env["DASMETER_THEME"] = theme
@@ -46,6 +51,8 @@ def shot(option, theme=None, style=None, override=None, classic=False):
         env["DASMETER_OVERRIDE"] = override
     if classic:
         env["DASMETER_CLASSIC"] = "1"
+    if arrange:
+        env["DASMETER_ARRANGE"] = "1"
     path = os.path.join(WORK, "shot.pam")
     subprocess.run([APP, "--render-snapshot", path, option], env=env, check=True,
                    stdout=subprocess.DEVNULL)
@@ -126,6 +133,10 @@ def main():
                  "phase-scope", "cepstrum", "oscilloscope", "tuner", "stereo-bands", "needle",
                  "goniometer"]:
         save(flat(shot(f"solo-{kind}")), f"meter-{kind}.png", 960)
+
+    # The Quality Meter with a WAV that was an MP3, and Meters being arranged.
+    save(flat(shot("solo-quality-file")), "meter-quality.png", 960)
+    save(flat(shot(mixing, arrange=True)), "arrange.png", 1600)
 
     # A Spectrum with an Overlay Source, and where the two collide.
     save(flat(shot("spectrum-collisions")), "spectrum-collisions.png", 960)

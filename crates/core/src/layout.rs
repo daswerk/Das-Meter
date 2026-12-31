@@ -6,6 +6,7 @@
 //! Presets ticket saves it.
 
 use crate::displays::DisplayRef;
+use crate::scene::Frame;
 
 /// The operating system, for what the screen button offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +148,72 @@ pub enum BarEnd {
     End,
 }
 
+/// A side of a Meter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
+impl Side {
+    /// The side nearest to a point in a Meter (fractions of it).
+    pub fn nearest([u, v]: [f32; 2]) -> Side {
+        [
+            (u, Side::Left),
+            (1.0 - u, Side::Right),
+            (v, Side::Above),
+            (1.0 - v, Side::Below),
+        ]
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(Side::Right, |(_, side)| side)
+    }
+
+    /// Whether it comes first: left or above.
+    pub fn first(self) -> bool {
+        matches!(self, Side::Left | Side::Above)
+    }
+}
+
+/// Where a Meter dragged onto another one goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Next to it, on this side.
+    Beside(Side),
+    /// The two trade places (Window mode).
+    Swap,
+}
+
+impl Place {
+    /// The part of `frame` a Meter dropped there takes.
+    pub fn part_of(self, frame: Frame) -> Frame {
+        let (half_width, half_height) = (frame.width / 2.0, frame.height / 2.0);
+        match self {
+            Place::Swap => frame,
+            Place::Beside(Side::Left) => Frame {
+                width: half_width,
+                ..frame
+            },
+            Place::Beside(Side::Right) => Frame {
+                x: frame.x + half_width,
+                width: half_width,
+                ..frame
+            },
+            Place::Beside(Side::Above) => Frame {
+                height: half_height,
+                ..frame
+            },
+            Place::Beside(Side::Below) => Frame {
+                y: frame.y + half_height,
+                height: half_height,
+                ..frame
+            },
+        }
+    }
+}
+
 /// The shortest Bar, in logical px.
 pub const MIN_LENGTH: f32 = 300.0;
 
@@ -171,6 +238,11 @@ pub struct PopOut {
     /// The display it was placed on; `None` for the main display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<DisplayRef>,
+    /// The Meters before it in the Bar when it popped out (other Pop-outs'
+    /// places included), so it docks back after them. `None` in Window mode,
+    /// where its pane waits for it, and in Presets from before 0.1.3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Vec<usize>>,
 }
 
 impl PopOut {
@@ -181,6 +253,7 @@ impl PopOut {
             frame,
             on_top: false,
             display: None,
+            after: None,
         }
     }
 }
@@ -423,27 +496,82 @@ impl BarLayout {
         if self.meters.len() == 1 {
             return false;
         }
+        let after = self
+            .whole_order()
+            .into_iter()
+            .take_while(|m| *m != meter)
+            .collect();
         self.meters.remove(index);
         self.normalise();
-        self.pop_outs.push(PopOut::new(meter, frame));
+        self.pop_outs.push(PopOut {
+            after: Some(after),
+            ..PopOut::new(meter, frame)
+        });
         true
     }
 
-    /// Puts a Pop-out's Meter back into the Bar, in its original order.
+    /// Where a Pop-out goes in `order`: after the last of the Meters it came
+    /// after. One saved without them goes by its number.
+    fn place_of(pop_out: &PopOut, order: &[usize]) -> usize {
+        match &pop_out.after {
+            Some(after) => order
+                .iter()
+                .rposition(|m| after.contains(m))
+                .map_or(0, |i| i + 1),
+            None => order
+                .iter()
+                .position(|m| *m > pop_out.meter)
+                .unwrap_or(order.len()),
+        }
+    }
+
+    /// The Bar's Meters in order, with the Pop-outs where they'd dock back.
+    fn whole_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = self.meters.iter().map(|(m, _)| *m).collect();
+        for pop_out in &self.pop_outs {
+            order.insert(BarLayout::place_of(pop_out, &order), pop_out.meter);
+        }
+        order
+    }
+
+    /// Moves `meter` next to `onto`, keeping both their shares. Returns
+    /// whether that changed anything (the Bar has no swapping).
+    pub fn move_meter(&mut self, meter: usize, onto: usize, place: Place) -> bool {
+        let Place::Beside(side) = place else {
+            return false;
+        };
+        let at = |meters: &[(usize, f32)], meter| meters.iter().position(|(m, _)| *m == meter);
+        let (Some(from), Some(_)) = (at(&self.meters, meter), at(&self.meters, onto)) else {
+            return false;
+        };
+        if meter == onto {
+            return false;
+        }
+        let mut meters = self.meters.clone();
+        let moved = meters.remove(from);
+        let Some(target) = at(&meters, onto) else {
+            return false;
+        };
+        meters.insert(if side.first() { target } else { target + 1 }, moved);
+        if meters == self.meters {
+            return false;
+        }
+        self.meters = meters;
+        true
+    }
+
+    /// Puts a Pop-out's Meter back into the Bar, where it was.
     pub fn dock_back(&mut self, meter: usize) -> bool {
         let Some(index) = self.pop_outs.iter().position(|p| p.meter == meter) else {
             return false;
         };
-        self.pop_outs.remove(index);
+        let pop_out = self.pop_outs.remove(index);
         let share = 1.0 / (self.meters.len() + 1) as f32;
         for (_, s) in &mut self.meters {
             *s *= 1.0 - share;
         }
-        let at = self
-            .meters
-            .iter()
-            .position(|(m, _)| *m > meter)
-            .unwrap_or(self.meters.len());
+        let order: Vec<usize> = self.meters.iter().map(|(m, _)| *m).collect();
+        let at = BarLayout::place_of(&pop_out, &order);
         self.meters.insert(at, (meter, share));
         true
     }

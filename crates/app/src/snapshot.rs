@@ -239,6 +239,7 @@ fn solo(core: &mut AppCore, kind: &str, now: Duration) -> Result<Duration, Strin
         "oscilloscope" => MeterKind::Oscilloscope,
         "tonal-balance" => MeterKind::TonalBalance,
         "tuner" => MeterKind::Tuner,
+        "quality" => MeterKind::Quality,
         "stereo-bands" => MeterKind::StereoBands,
         "needle" => MeterKind::Needle,
         "goniometer" => MeterKind::Goniometer,
@@ -294,6 +295,92 @@ fn solo(core: &mut AppCore, kind: &str, now: Duration) -> Result<Duration, Strin
         }
         _ => play(core, &music(10.0), now),
     })
+}
+
+/// `audio` (interleaved stereo) without anything above `cutoff` Hz: what a
+/// lossy encoder leaves.
+fn cut_off(audio: &[f32], cutoff: f32) -> Vec<f32> {
+    use std::f32::consts::{PI, TAU};
+    const TAPS: usize = 301;
+    let f = cutoff / RATE as f32;
+    let taps: Vec<f32> = (0..TAPS)
+        .map(|i| {
+            let n = i as f32 - (TAPS / 2) as f32;
+            let sinc = if n == 0.0 {
+                2.0 * f
+            } else {
+                (TAU * f * n).sin() / (PI * n)
+            };
+            let x = TAU * i as f32 / (TAPS - 1) as f32;
+            sinc * (0.42 - 0.5 * x.cos() + 0.08 * (2.0 * x).cos())
+        })
+        .collect();
+    (0..audio.len().saturating_sub(TAPS * 2))
+        .map(|i| {
+            taps.iter()
+                .zip(audio[i..].iter().step_by(2))
+                .map(|(t, x)| t * x)
+                .sum()
+        })
+        .collect()
+}
+
+/// The Quality Meter alone, having checked a WAV made from an MP3.
+fn quality_file(core: &mut AppCore, now: Duration) -> Result<Duration, String> {
+    use dasmeter_core::{FileCheck, FileCheckState, FileFormat};
+    let now = solo(core, "quality", now)?;
+    let mut analyser = dasmeter_analysis::QualityAnalyser::new(
+        RATE,
+        dasmeter_analysis::quality::Memory::Everything,
+    );
+    let mut audio = cut_off(&music(8.0), 16_000.0);
+    for sample in &mut audio {
+        *sample = (*sample * 32_768.0).round() / 32_768.0;
+    }
+    analyser.process(&audio);
+    let mut check = FileCheck {
+        name: "Downloaded song.wav".into(),
+        state: FileCheckState::Reading,
+    };
+    for state in [
+        FileCheckState::Reading,
+        FileCheckState::Done {
+            format: FileFormat {
+                extension: "WAV".into(),
+                container: "WAV".into(),
+                codec: "PCM".into(),
+                lossless: true,
+                bits: Some(16),
+                float: false,
+                kbps: Some(1_536),
+            },
+            reading: analyser.reading(),
+        },
+    ] {
+        check.state = state;
+        core.handle(
+            Event::CheckFile {
+                meter: 0,
+                check: Some(&check),
+            },
+            now,
+        );
+    }
+    Ok(now)
+}
+
+/// Meters being arranged, the first one held over another: in the Window or
+/// the Bar.
+fn arrange(core: &mut AppCore, window: WindowKey, onto: [f32; 2], now: Duration) {
+    core.handle(Event::SetArranging(true), now);
+    core.handle(
+        Event::Click {
+            window,
+            at: [0.06, 0.2],
+        },
+        now,
+    );
+    core.handle(Event::Pointer(Some((window, onto))), now);
 }
 
 fn tonal_balance(core: &mut AppCore, variant: &str, now: Duration) -> Result<Duration, String> {
@@ -602,6 +689,49 @@ pub fn render(path: &str, open: Option<&str>) -> Result<(), String> {
     };
     match open {
         None | Some("bar") => {}
+        // A Preset file (DASMETER_PRESET) with the Themes in a folder
+        // (DASMETER_THEMES), on the README's music.
+        Some("preset-file") => {
+            let read = |path: &std::path::Path| {
+                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+            };
+            let name = |path: &std::path::Path| crate::audio_files::file_name(path);
+            if let Some(folder) = std::env::var_os("DASMETER_THEMES") {
+                let mut themes = Vec::new();
+                for entry in std::fs::read_dir(folder)
+                    .map_err(|e| e.to_string())?
+                    .flatten()
+                {
+                    let path = entry.path();
+                    if path.extension().is_some_and(|e| e == "toml") {
+                        themes.push(dasmeter_core::ThemeFile {
+                            file_name: name(&path),
+                            text: read(&path)?,
+                        });
+                    }
+                }
+                core.handle(Event::ThemeFiles(&themes), now);
+            }
+            let path = std::path::PathBuf::from(
+                std::env::var_os("DASMETER_PRESET").ok_or("DASMETER_PRESET isn't set")?,
+            );
+            let file = dasmeter_core::PresetFile {
+                file_name: name(&path),
+                text: read(&path)?,
+            };
+            let settings = format!("last_preset = {:?}", file.file_name);
+            core.handle(
+                Event::PresetFiles {
+                    files: &[file],
+                    settings: Some(&settings),
+                },
+                now,
+            );
+            core.handle(Event::StartListening, now);
+            core.handle(Event::Pointer(None), now);
+            now = play(&mut core, &music(10.0), now);
+        }
+        Some("solo-quality-file") => now = quality_file(&mut core, now)?,
         Some(option) if option.starts_with("preset-") => {
             let index = dasmeter_core::BuiltIn::ALL
                 .iter()
@@ -622,6 +752,12 @@ pub fn render(path: &str, open: Option<&str>) -> Result<(), String> {
                 now += Duration::from_secs_f64(512.0 / f64::from(RATE));
                 core.handle(Event::Audio(block), now);
                 core.decide(now);
+            }
+            if std::env::var_os("DASMETER_ARRANGE").is_some() {
+                match core.mode() {
+                    LayoutMode::Bar => arrange(&mut core, WindowKey::Bar, [0.6, 0.5], now),
+                    LayoutMode::Window => arrange(&mut core, WindowKey::Main, [0.9, 0.3], now),
+                }
             }
         }
         // For the README: Window mode with six Meters on music, or the

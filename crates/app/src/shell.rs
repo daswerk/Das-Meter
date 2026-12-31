@@ -88,6 +88,7 @@ pub fn run() {
         theme_scan_at: Duration::ZERO,
         menu_anchor: None,
         modifiers: ModifiersState::empty(),
+        arrange_key: crate::arrange_key::ArrangeKey::default(),
         ui_view: None,
         ui_wake: None,
         players: HashMap::new(),
@@ -181,6 +182,8 @@ struct AppWindow {
     cursor: Option<[f32; 2]>,
     /// The handle under the pointer, and the one being dragged.
     handle: Option<Drag>,
+    /// The mouse cursor last asked for.
+    cursor_icon: CursorIcon,
     drag: Option<Drag>,
     /// egui had the pointer after the last frame, so it needs one more to let go.
     ui_hot: bool,
@@ -263,6 +266,8 @@ struct Shell {
     menu_anchor: Option<[f32; 2]>,
     /// The modifier keys held: ⌘ (Ctrl elsewhere) drags the Bar around.
     modifiers: ModifiersState,
+    /// ⌘Y (Ctrl+Y elsewhere), which arranges the Meters.
+    arrange_key: crate::arrange_key::ArrangeKey,
     /// The scene without the Meters' live content, as the menu and panel last drew it.
     ui_view: Option<Scene>,
     /// When an egui layer asked to be drawn again (an animation, a tooltip).
@@ -384,6 +389,7 @@ fn ui_view(scene: &Scene) -> Scene {
             screen: window.screen,
             edge: window.edge,
             dividers: window.dividers.clone(),
+            arrange: None,
         })
         .collect();
     Scene {
@@ -399,6 +405,7 @@ fn ui_view(scene: &Scene) -> Scene {
         listen_to: scene.listen_to,
         mode: scene.mode,
         send_plugins: scene.send_plugins.clone(),
+        arranging: scene.arranging,
         menu: scene.menu,
         settings_open: scene.settings_open,
         card: scene.card.clone(),
@@ -543,6 +550,7 @@ impl Shell {
                 occluded: false,
                 cursor: None,
                 handle: None,
+                cursor_icon: CursorIcon::Default,
                 drag: None,
                 ui_hot: false,
                 title: String::new(),
@@ -953,6 +961,15 @@ impl Shell {
                             vec![file],
                             now,
                         );
+                    }
+                }
+                Request::CheckFile { meter } => {
+                    let picked = rfd::FileDialog::new()
+                        .set_title("Check a file")
+                        .add_filter("Audio", crate::audio_files::EXTENSIONS)
+                        .pick_file();
+                    if let Some(file) = picked {
+                        self.check_file(meter, file, now);
                     }
                 }
                 Request::DismissUpload { meter } => {
@@ -1473,6 +1490,14 @@ impl Shell {
     }
 }
 
+/// Whether `event` is the key for the letter `letter`, in either case.
+fn is_key(event: &winit::event::KeyEvent, letter: &str) -> bool {
+    matches!(
+        event.logical_key.as_ref(),
+        winit::keyboard::Key::Character(c) if c.eq_ignore_ascii_case(letter)
+    )
+}
+
 impl ApplicationHandler for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.started {
@@ -1530,6 +1555,18 @@ impl ApplicationHandler for Shell {
         } else {
             self.modifiers.control_key()
         };
+        // Letting go of ⌘ or Y ends arranging, if it was held rather than tapped.
+        let released = match &event {
+            WindowEvent::ModifiersChanged(_) => !moving,
+            WindowEvent::KeyboardInput { event, .. } => {
+                event.state == ElementState::Released && is_key(event, "y")
+            }
+            _ => false,
+        };
+        if released && let Some(on) = self.arrange_key.release(now) {
+            self.core.handle(Event::SetArranging(on), now);
+        }
+        let arranging = self.core.arranging();
         let Some(app) = self.windows.get_mut(&id) else {
             return;
         };
@@ -1578,15 +1615,32 @@ impl ApplicationHandler for Shell {
             },
             // Ctrl+Z / Ctrl+Shift+Z where there's no menu bar to give them
             // (on macOS the Edit menu has them); a text field takes its own.
+            // Ctrl+Y, where there's no Window menu to give it (macOS has it there).
             WindowEvent::KeyboardInput { event: key, .. }
                 if cfg!(not(target_os = "macos"))
                     && !on_ui
                     && key.state == ElementState::Pressed
                     && self.modifiers.control_key()
-                    && matches!(
-                        key.logical_key.as_ref(),
-                        winit::keyboard::Key::Character(c) if c.eq_ignore_ascii_case("z")
-                    ) =>
+                    && is_key(&key, "y") =>
+            {
+                if let Some(on) = self.arrange_key.press(arranging, now) {
+                    self.core.handle(Event::SetArranging(on), now);
+                }
+            }
+            WindowEvent::KeyboardInput { event: key, .. }
+                if arranging
+                    && key.state == ElementState::Pressed
+                    && key.logical_key
+                        == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) =>
+            {
+                self.core.handle(Event::SetArranging(false), now);
+            }
+            WindowEvent::KeyboardInput { event: key, .. }
+                if cfg!(not(target_os = "macos"))
+                    && !on_ui
+                    && key.state == ElementState::Pressed
+                    && self.modifiers.control_key()
+                    && is_key(&key, "z") =>
             {
                 let redo = self.modifiers.shift_key();
                 self.core
@@ -1656,21 +1710,29 @@ impl ApplicationHandler for Shell {
                     .and_then(|s| s.windows.iter().find(|w| w.key == WindowKey::Bar))
                     .and_then(|w| w.edge)
                     .is_none_or(Edge::horizontal);
+                // A Meter being dragged crosses dividers without grabbing them.
+                let holding = self.core.holds_meter();
+                let handle = handle.filter(|_| !holding);
+                let arranged = arranging && matches!(key, WindowKey::Bar | WindowKey::Main);
                 let app = self.windows.get_mut(&id).expect("still open");
-                if handle != app.handle {
-                    // A divider moves along the Bar; the inner edge across it.
-                    let along = match handle {
-                        Some(Drag::Divider(_) | Drag::End(_)) => Some(horizontal),
-                        Some(Drag::Thickness) => Some(!horizontal),
-                        Some(Drag::Split(_, direction)) => Some(direction == Direction::SideBySide),
-                        Some(Drag::Move(_)) | None => None,
-                    };
-                    app.window.set_cursor(match along {
-                        Some(true) => CursorIcon::ColResize,
-                        Some(false) => CursorIcon::RowResize,
-                        None => CursorIcon::Default,
-                    });
-                    app.handle = handle;
+                app.handle = handle;
+                // A divider moves along the Bar; the inner edge across it.
+                let along = match handle {
+                    Some(Drag::Divider(_) | Drag::End(_)) => Some(horizontal),
+                    Some(Drag::Thickness) => Some(!horizontal),
+                    Some(Drag::Split(_, direction)) => Some(direction == Direction::SideBySide),
+                    Some(Drag::Move(_)) | None => None,
+                };
+                let icon = match along {
+                    Some(true) => CursorIcon::ColResize,
+                    Some(false) => CursorIcon::RowResize,
+                    None if holding => CursorIcon::Grabbing,
+                    None if arranged => CursorIcon::Grab,
+                    None => CursorIcon::Default,
+                };
+                if icon != app.cursor_icon {
+                    app.window.set_cursor(icon);
+                    app.cursor_icon = icon;
                 }
                 self.core.handle(Event::Pointer(Some((key, point))), now);
             }
@@ -1689,10 +1751,13 @@ impl ApplicationHandler for Shell {
                 if app.drag.take().is_some() {
                     return;
                 }
-                let (Role::Meters(window), Some(cursor)) = (role, app.cursor) else {
-                    return;
+                let Role::Meters(window) = role else { return };
+                let at = match app.cursor {
+                    Some(cursor) => app.fraction(cursor),
+                    // A Meter let go outside the window stays where it was.
+                    None if self.core.holds_meter() => [-1.0, -1.0],
+                    None => return,
                 };
-                let at = app.fraction(cursor);
                 self.core.handle(Event::Release { window, at }, now);
             }
             // A handle (the Bar's edge or a divider) or a ⌘-drag of the Bar
@@ -1703,10 +1768,11 @@ impl ApplicationHandler for Shell {
                 ..
             } if matches!(role, Role::Meters(_))
                 && app.cursor.is_some()
-                && (app.handle.is_some() || (moving && role == Role::Meters(WindowKey::Bar))) =>
+                && (app.handle.is_some()
+                    || (moving && !arranging && role == Role::Meters(WindowKey::Bar))) =>
             {
                 app.drag = match (moving, app.cursor) {
-                    (true, Some(cursor)) if role == Role::Meters(WindowKey::Bar) => {
+                    (true, Some(cursor)) if !arranging && role == Role::Meters(WindowKey::Bar) => {
                         Some(Drag::Move(cursor))
                     }
                     _ => app.handle,
@@ -1730,10 +1796,17 @@ impl ApplicationHandler for Shell {
             WindowEvent::DroppedFile(path) if crate::sharing::is_preset(&path) => {
                 crate::sharing::import(&mut self.core, &path, now);
             }
-            // Audio files or folders: songs for a Tonal Balance Meter's Target.
+            // Audio files or folders: songs for a Tonal Balance Meter's Target,
+            // or a file for a Quality Meter to check.
             WindowEvent::DroppedFile(path) => {
                 if let Role::Meters(window) = role {
-                    let at = app.cursor.map(|cursor| app.fraction(cursor));
+                    #[cfg(target_os = "macos")]
+                    let cursor = crate::macos::pointer_in(&app.window);
+                    #[cfg(windows)]
+                    let cursor = crate::screens::pointer_in(&app.window);
+                    #[cfg(not(any(target_os = "macos", windows)))]
+                    let cursor = app.cursor;
+                    let at = cursor.map(|cursor| app.fraction(cursor));
                     self.dropped.push((window, at, path));
                 }
             }
@@ -1785,6 +1858,18 @@ impl ApplicationHandler for Shell {
                     crate::main_menu::Command::LaunchAtLogin(on) => {
                         self.core.handle(Event::SetLaunchAtLogin(on), now);
                     }
+                    crate::main_menu::Command::Arrange => {
+                        // As ⌘Y it can be held; clicked, it just switches.
+                        let arranging = self.core.arranging();
+                        let on = if self.modifiers.super_key() {
+                            self.arrange_key.press(arranging, now)
+                        } else {
+                            Some(!arranging)
+                        };
+                        if let Some(on) = on {
+                            self.core.handle(Event::SetArranging(on), now);
+                        }
+                    }
                     crate::main_menu::Command::ShowWindows => {
                         crate::macos::activate();
                         crate::macos::order_front(self.windows.values().map(|w| &*w.window));
@@ -1823,6 +1908,7 @@ impl ApplicationHandler for Shell {
                 self.core.listen_to(),
                 self.core.mode(),
                 float_on_top,
+                self.core.arranging(),
                 clicked,
             );
             if let Some(scene) = self.core.scene() {
@@ -1983,6 +2069,25 @@ impl Shell {
         );
     }
 
+    /// Hands a file to the background thread to check for a Quality Meter.
+    fn check_file(&mut self, meter: usize, file: std::path::PathBuf, now: Duration) {
+        let check = dasmeter_core::FileCheck {
+            name: crate::audio_files::file_name(&file),
+            state: dasmeter_core::FileCheckState::Reading,
+        };
+        self.core.handle(
+            Event::CheckFile {
+                meter,
+                check: Some(&check),
+            },
+            now,
+        );
+        let wake = self.wake.clone();
+        self.audio_files
+            .get_or_insert_with(|| crate::audio_files::Uploads::start(wake))
+            .check(meter, file);
+    }
+
     /// Hands files to the background thread for a Tonal Balance Meter.
     fn analyse_files(
         &mut self,
@@ -2018,29 +2123,31 @@ impl Shell {
             });
     }
 
-    /// Files dropped on a Tonal Balance Meter go to its Target; what the
+    /// Files dropped on a Tonal Balance Meter go to its Target, one dropped
+    /// on a Quality Meter is checked; what the
     /// background thread finished goes to the core.
     fn pump_audio_files(&mut self, now: Duration) {
         use crate::audio_files::{Purpose, Report};
         let dropped = std::mem::take(&mut self.dropped);
         let mut batches: Vec<(usize, Vec<std::path::PathBuf>)> = Vec::new();
         for (window, at, path) in dropped {
-            let tonal = |meter: &usize| {
+            use dasmeter_core::MeterSettings::{Quality, TonalBalance};
+            let takes_files = |meter: &usize| {
                 matches!(
                     self.core.meter_settings(*meter),
-                    Some(dasmeter_core::MeterSettings::TonalBalance(_))
+                    Some(TonalBalance(_) | Quality(_))
                 )
             };
             let under = at
                 .and_then(|at| self.core.meter_at(window, at))
-                .filter(tonal);
-            // Else the window's only Tonal Balance Meter, if there's one.
+                .filter(takes_files);
+            // Else the window's only Meter that takes files, if there's one.
             let meter = under.or_else(|| {
                 let scene = self.core.scene()?;
                 let window = scene.windows.iter().find(|w| w.key == window)?;
-                let mut tonal_meters = window.meters.iter().map(|m| m.meter).filter(tonal);
-                let first = tonal_meters.next()?;
-                tonal_meters.next().is_none().then_some(first)
+                let mut takers = window.meters.iter().map(|m| m.meter).filter(takes_files);
+                let first = takers.next()?;
+                takers.next().is_none().then_some(first)
             });
             let Some(meter) = meter else { continue };
             match batches.iter_mut().find(|(m, _)| *m == meter) {
@@ -2049,7 +2156,19 @@ impl Shell {
             }
         }
         for (meter, paths) in batches {
-            self.add_target_files(meter, paths, now);
+            if let Some(dasmeter_core::MeterSettings::Quality(_)) = self.core.meter_settings(meter)
+            {
+                // One at a time: the first of them.
+                let file = crate::audio_files::audio_files_in(&paths)
+                    .into_iter()
+                    .next();
+                // What isn't an audio file by its name is tried too, and says so.
+                if let Some(file) = file.or_else(|| paths.into_iter().find(|p| p.is_file())) {
+                    self.check_file(meter, file, now);
+                }
+            } else {
+                self.add_target_files(meter, paths, now);
+            }
         }
         let Some(files) = &self.audio_files else {
             return;
@@ -2057,6 +2176,13 @@ impl Shell {
         let reports: Vec<Report> = files.reports().collect();
         for report in reports {
             match report {
+                Report::Checked { meter, check } => self.core.handle(
+                    Event::CheckFile {
+                        meter,
+                        check: Some(&check),
+                    },
+                    now,
+                ),
                 Report::File {
                     meter,
                     purpose,

@@ -123,6 +123,15 @@ fn ns_window(window: &Window) -> Option<objc2::rc::Retained<NSWindow>> {
     view.window()
 }
 
+/// Where the pointer is in the window, in logical px from its content's top
+/// left. winit doesn't tell while a file is being dragged in.
+pub fn pointer_in(window: &Window) -> Option<[f32; 2]> {
+    let ns_window = ns_window(window)?;
+    let at = ns_window.mouseLocationOutsideOfEventStream();
+    let height = ns_window.contentView()?.frame().size.height;
+    Some([at.x as f32, (height - at.y) as f32])
+}
+
 /// Lets `window` show over fullscreen apps (on every Space, as a fullscreen
 /// app's auxiliary window), or keeps it out of their Spaces. It only works
 /// while the app has no Dock icon: see [`set_dock_icon`].
