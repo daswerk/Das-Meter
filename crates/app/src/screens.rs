@@ -83,6 +83,14 @@ fn work_area(_monitor: &MonitorHandle) -> Option<[i32; 4]> {
     None
 }
 
+/// Whether Ctrl is down right now, whichever window or app has the focus.
+#[cfg(windows)]
+pub fn control_held() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
+    // SAFETY: reads a key's state; the top bit says it's down.
+    unsafe { GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0 }
+}
+
 /// Where the pointer is in the window, in logical px from its content's top
 /// left. winit doesn't tell while a file is being dragged in.
 #[cfg(windows)]

@@ -23,6 +23,10 @@ impl ArrangeKey {
         Some(!arranging)
     }
 
+    pub fn is_down(&self) -> bool {
+        self.down.is_some()
+    }
+
     /// The key, or its ⌘, went up. What arranging switches to, if it does.
     pub fn release(&mut self, now: Duration) -> Option<bool> {
         let (at, switched_on) = self.down.take()?;

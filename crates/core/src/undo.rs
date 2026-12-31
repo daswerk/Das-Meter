@@ -54,6 +54,11 @@ impl History {
         self.present = Some(current);
     }
 
+    /// The next change is a step of its own, whatever its kind.
+    pub fn end_step(&mut self) {
+        self.last = None;
+    }
+
     /// A change of `kind` at `now` left the state at `current`.
     pub fn changed(&mut self, kind: u64, current: Snapshot, now: Duration) {
         let Some(before) = self.present.take() else {

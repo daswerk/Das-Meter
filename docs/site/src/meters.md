@@ -343,11 +343,12 @@ whole file in a moment and shows what it really is, with its rate, bits and
 bitrate, whatever its name says:
 
 - **Not a real WAV** (or FLAC, AIFF…): the highs are cut off as an MP3's or
-  AAC's are, and at about which bitrate; or there's an MP3 inside.
+  AAC's are, and at about which bitrate; or there's an MP3 inside. (A file
+  raised from a very low sample rate, as 22.05 kHz, looks the same.)
 - **Maybe not a real WAV**: cut off around 20 kHz, as MP3s at 320 kbps are.
   Some masters are too.
 - **Really 16-bit** or **Really 44.1 kHz**: a smaller file blown up to 24-bit
-  or 96 kHz.
+  or 96 kHz. **24-bit (really 16)** in the line below says it's the bits too.
 - **MP3 made from a worse one**: a 320 kbps MP3, say, with the highs of a
   128 kbps one.
 - **No sign of a fake**: nothing found.

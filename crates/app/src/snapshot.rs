@@ -340,6 +340,7 @@ fn quality_file(core: &mut AppCore, now: Duration) -> Result<Duration, String> {
     analyser.process(&audio);
     let mut check = FileCheck {
         name: "Downloaded song.wav".into(),
+        path: "Downloaded song.wav".into(),
         state: FileCheckState::Reading,
     };
     for state in [

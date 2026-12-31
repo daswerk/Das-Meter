@@ -351,6 +351,7 @@ impl Uploads {
                             let check = FileCheck {
                                 name: file_name(&path),
                                 state: check(&path),
+                                path,
                             };
                             let _ = report.send(Report::Checked { meter, check });
                             wake();

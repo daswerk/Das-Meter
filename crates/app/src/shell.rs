@@ -1555,16 +1555,12 @@ impl ApplicationHandler for Shell {
         } else {
             self.modifiers.control_key()
         };
-        // Letting go of ⌘ or Y ends arranging, if it was held rather than tapped.
-        let released = match &event {
-            WindowEvent::ModifiersChanged(_) => !moving,
-            WindowEvent::KeyboardInput { event, .. } => {
-                event.state == ElementState::Released && is_key(event, "y")
-            }
-            _ => false,
-        };
-        if released && let Some(on) = self.arrange_key.release(now) {
-            self.core.handle(Event::SetArranging(on), now);
+        // Letting go of Y ends arranging, if it was held rather than tapped;
+        // letting go of ⌘ does too (`about_to_wait`).
+        if matches!(&event, WindowEvent::KeyboardInput { event, .. }
+            if event.state == ElementState::Released && is_key(event, "y"))
+        {
+            self.release_arrange_key(now);
         }
         let arranging = self.core.arranging();
         let Some(app) = self.windows.get_mut(&id) else {
@@ -1613,8 +1609,6 @@ impl ApplicationHandler for Shell {
                     self.core.handle(close, now);
                 }
             },
-            // Ctrl+Z / Ctrl+Shift+Z where there's no menu bar to give them
-            // (on macOS the Edit menu has them); a text field takes its own.
             // Ctrl+Y, where there's no Window menu to give it (macOS has it there).
             WindowEvent::KeyboardInput { event: key, .. }
                 if cfg!(not(target_os = "macos"))
@@ -1635,6 +1629,8 @@ impl ApplicationHandler for Shell {
             {
                 self.core.handle(Event::SetArranging(false), now);
             }
+            // Ctrl+Z / Ctrl+Shift+Z where there's no menu bar to give them
+            // (on macOS the Edit menu has them); a text field takes its own.
             WindowEvent::KeyboardInput { event: key, .. }
                 if cfg!(not(target_os = "macos"))
                     && !on_ui
@@ -1817,6 +1813,9 @@ impl ApplicationHandler for Shell {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = self.now();
+        if self.arrange_key.is_down() && !self.command_held() {
+            self.release_arrange_key(now);
+        }
         #[cfg(target_os = "macos")]
         self.sync_launch_at_login(now);
         #[cfg(target_os = "macos")]
@@ -2069,10 +2068,30 @@ impl Shell {
         );
     }
 
+    /// Whether ⌘ (Ctrl elsewhere) is down right now. Asked of the system
+    /// where it can be: winit calls it let go whenever a window loses focus,
+    /// as on the click that picks up a Meter in another one.
+    fn command_held(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return crate::macos::command_held();
+        #[cfg(windows)]
+        return crate::screens::control_held();
+        #[cfg(not(any(target_os = "macos", windows)))]
+        return self.modifiers.control_key();
+    }
+
+    /// ⌘Y was let go: that ends arranging, if it was held rather than tapped.
+    fn release_arrange_key(&mut self, now: Duration) {
+        if let Some(on) = self.arrange_key.release(now) {
+            self.core.handle(Event::SetArranging(on), now);
+        }
+    }
+
     /// Hands a file to the background thread to check for a Quality Meter.
     fn check_file(&mut self, meter: usize, file: std::path::PathBuf, now: Duration) {
         let check = dasmeter_core::FileCheck {
             name: crate::audio_files::file_name(&file),
+            path: file.clone(),
             state: dasmeter_core::FileCheckState::Reading,
         };
         self.core.handle(
@@ -2124,8 +2143,8 @@ impl Shell {
     }
 
     /// Files dropped on a Tonal Balance Meter go to its Target, one dropped
-    /// on a Quality Meter is checked; what the
-    /// background thread finished goes to the core.
+    /// on a Quality Meter is checked; what the background thread finished
+    /// goes to the core.
     fn pump_audio_files(&mut self, now: Duration) {
         use crate::audio_files::{Purpose, Report};
         let dropped = std::mem::take(&mut self.dropped);
@@ -2141,14 +2160,21 @@ impl Shell {
             let under = at
                 .and_then(|at| self.core.meter_at(window, at))
                 .filter(takes_files);
-            // Else the window's only Meter that takes files, if there's one.
-            let meter = under.or_else(|| {
+            // Else the window's only Tonal Balance Meter, or its only Quality
+            // Meter, if there's one.
+            let only = |wanted: fn(&dasmeter_core::MeterSettings) -> bool| {
                 let scene = self.core.scene()?;
                 let window = scene.windows.iter().find(|w| w.key == window)?;
-                let mut takers = window.meters.iter().map(|m| m.meter).filter(takes_files);
-                let first = takers.next()?;
-                takers.next().is_none().then_some(first)
-            });
+                let mut meters =
+                    window.meters.iter().map(|m| m.meter).filter(|&meter| {
+                        self.core.meter_settings(meter).is_some_and(|s| wanted(&s))
+                    });
+                let first = meters.next()?;
+                meters.next().is_none().then_some(first)
+            };
+            let meter = under
+                .or_else(|| only(|s| matches!(s, TonalBalance(_))))
+                .or_else(|| only(|s| matches!(s, Quality(_))));
             let Some(meter) = meter else { continue };
             match batches.iter_mut().find(|(m, _)| *m == meter) {
                 Some((_, paths)) => paths.push(path),

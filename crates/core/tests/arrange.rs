@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use dasmeter_core::{
-    AppCore, Display, Event, Frame, LayoutMode, MeterState, MeterView, Rect, Scene, WindowKey,
-    WindowScene,
+    AppCore, Display, Event, Frame, LayoutMode, MeterKind, MeterState, MeterView, Rect, Scene,
+    WindowKey, WindowScene,
 };
 
 const WAVEFORM: usize = 0;
@@ -238,6 +238,47 @@ fn a_move_is_undone_in_one_step() {
     assert_eq!(app.order(), before);
     app.send(Event::Redo);
     assert_eq!(app.order(), after);
+}
+
+#[test]
+fn quick_moves_are_undone_one_by_one() {
+    let mut app = App::new(LayoutMode::Bar);
+    app.send(Event::PresetFiles {
+        files: &[],
+        settings: None,
+    });
+    let before = app.order();
+    app.send(Event::SetArranging(true));
+    let last = *before.last().unwrap();
+    app.drag_and_drop(before[0], last, [0.9, 0.9]);
+    let first = app.order();
+    app.drag_and_drop(before[1], last, [0.9, 0.9]);
+    assert_ne!(app.order(), first);
+    app.send(Event::Undo);
+    assert_eq!(app.order(), first);
+    app.send(Event::Undo);
+    assert_eq!(app.order(), before);
+}
+
+#[test]
+fn a_meter_docks_back_before_one_added_in_place_of_a_removed_one() {
+    let mut app = App::new(LayoutMode::Bar);
+    let add = |app: &mut App, meter| {
+        app.send(Event::AddMeter {
+            meter,
+            kind: MeterKind::Tuner,
+        });
+    };
+    add(&mut app, SPECTRUM);
+    let added = app.order()[2];
+    app.send(Event::PopOut { meter: STEREOMETER });
+    app.send(Event::RemoveFromBar { meter: added });
+    // Takes the removed one's number.
+    add(&mut app, LOUDNESS);
+    assert_eq!(app.order(), [WAVEFORM, SPECTRUM, LOUDNESS, added]);
+    app.send(Event::DockBack { meter: STEREOMETER });
+    let order = [WAVEFORM, SPECTRUM, STEREOMETER, LOUDNESS, added];
+    assert_eq!(app.order(), order);
 }
 
 #[test]

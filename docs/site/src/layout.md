@@ -26,8 +26,8 @@ side you right-clicked: the menu names that side (**Add Meter on the left**).
 ## Arranging the Meters
 
 Hold **⌘Y** (Ctrl+Y on Windows and Linux) and drag a Meter to another place.
-Or tap it, or choose **Window ▸ Arrange Meters** (also in a Meter's
-right-click menu), and it stays on until you tap it again, press Escape or
+Or tap it, or choose **Arrange Meters** in a Meter's right-click menu (on
+macOS also **Window ▸ Arrange Meters**), and it stays on until you tap it again, press Escape or
 choose **Done arranging**. The Meter's new place lights up while you drag.
 
 - In the **Bar**, a Meter goes before or after the one you drop it on, and

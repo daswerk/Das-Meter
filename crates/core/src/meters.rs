@@ -674,7 +674,7 @@ impl MeterSettings {
             MeterSettings::Oscilloscope(_) => "Oscilloscope",
             MeterSettings::TonalBalance(_) => "Tonal Balance",
             MeterSettings::Tuner(_) => "Tuner",
-            MeterSettings::Quality(_) => "Quality",
+            MeterSettings::Quality(_) => "Quality Meter",
             MeterSettings::StereoBands(_) => "Stereo Bands",
             MeterSettings::Needle(_) => "Needle Meter",
             MeterSettings::Goniometer(_) => "Goniometer",
@@ -1242,7 +1242,7 @@ impl Meter {
             Some(check) => {
                 check.state == FileCheckState::Reading
                     || shown
-                        .is_some_and(|s| s.state == FileCheckState::Reading && s.name == check.name)
+                        .is_some_and(|s| s.state == FileCheckState::Reading && s.path == check.path)
             }
         };
         if wanted {

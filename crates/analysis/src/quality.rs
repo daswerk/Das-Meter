@@ -363,14 +363,9 @@ fn verdict(sample_rate: u32, cutoff: Option<f32>, bands: &[f32]) -> Verdict {
             }
         };
     }
-    if (10_200.0..11_300.0).contains(&cutoff) {
-        return Verdict::Upsampled {
-            from: 22_050,
-            or_lower: false,
-        };
-    }
     if cutoff < LOSSY_HZ {
-        // Where common MP3 and AAC encoders stop by default.
+        // Where common MP3 and AAC encoders stop by default. (Audio raised
+        // from 22.05 kHz ends as low as an MP3 at 64 kbps.)
         let like_kbps = match cutoff {
             c if c < 14_500.0 => (32, 96),
             c if c < 17_250.0 => (96, 128),

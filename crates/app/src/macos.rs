@@ -8,8 +8,9 @@ use dasmeter_core::{Display, Fingerprint, Rect, Screen};
 use objc2::runtime::{AnyClass, AnyObject, ProtocolObject, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSFloatingWindowLevel, NSNormalWindowLevel,
-    NSScreen, NSView, NSWindow, NSWindowCollectionBehavior,
+    NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags,
+    NSFloatingWindowLevel, NSNormalWindowLevel, NSScreen, NSView, NSWindow,
+    NSWindowCollectionBehavior,
 };
 use objc2_foundation::{NSArray, NSRect, NSURL};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -121,6 +122,11 @@ fn ns_window(window: &Window) -> Option<objc2::rc::Retained<NSWindow>> {
     // lives as long as `window`; this runs on the main thread.
     let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
     view.window()
+}
+
+/// Whether ⌘ is down right now, whichever window or app has the focus.
+pub fn command_held() -> bool {
+    NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Command)
 }
 
 /// Where the pointer is in the window, in logical px from its content's top

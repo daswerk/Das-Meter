@@ -150,6 +150,7 @@ fn a_file_is_checked_without_listening_and_a_click_closes_it() {
     assert_eq!(app.state(), MeterState::NotListening);
     let mut check = FileCheck {
         name: "song.wav".into(),
+        path: "a/song.wav".into(),
         state: FileCheckState::Reading,
     };
     app.send(Event::CheckFile {
@@ -174,6 +175,36 @@ fn a_file_is_checked_without_listening_and_a_click_closes_it() {
         check: Some(&check),
     });
     assert_eq!(app.state(), MeterState::NotListening);
+}
+
+#[test]
+fn of_two_files_with_one_name_the_last_ones_result_is_shown() {
+    let mut app = App::new();
+    let check = |path: &str, state| FileCheck {
+        name: "song.wav".into(),
+        path: path.into(),
+        state,
+    };
+    let done = |verdict| FileCheckState::Done {
+        format: wav(16),
+        reading: reading(verdict, None, 16),
+    };
+    let (first, second) = (
+        check("a/song.wav", done(Verdict::NoCutOff)),
+        check("b/song.wav", done(LIKE_128)),
+    );
+    for check in [
+        check("a/song.wav", FileCheckState::Reading),
+        check("b/song.wav", FileCheckState::Reading),
+        first,
+        second.clone(),
+    ] {
+        app.send(Event::CheckFile {
+            meter: 0,
+            check: Some(&check),
+        });
+    }
+    assert_eq!(app.shown(), QualityShown::File(Box::new(second)));
 }
 
 #[test]
@@ -228,7 +259,17 @@ fn a_real_wav_and_padded_or_raised_ones_are_told_apart() {
             24,
         )
     };
-    assert_eq!(file_findings(&wav(24), &raised).headline, "Really 44.1 kHz");
+    let f = file_findings(&wav(24), &raised);
+    assert_eq!(f.headline, "Really 44.1 kHz");
+    assert!(!f.facts.contains("really"));
+    // Raised and padded: both are told.
+    let both = QualityReading {
+        bits: Some(BitDepth::Bits(16)),
+        ..raised
+    };
+    let f = file_findings(&wav(24), &both);
+    assert_eq!(f.headline, "Really 44.1 kHz");
+    assert_eq!(f.facts, "WAV · 96 kHz · 24-bit (really 16) · 1411 kbps");
 }
 
 #[test]

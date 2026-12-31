@@ -181,8 +181,8 @@ any of them, so one Meter can stand apart from its Theme:
   its own, and dock it back.
 - **Window mode**: all Meters in one window, split into resizable panes.
 - **Arrange Meters**: hold ⌘Y (Ctrl+Y on Windows and Linux) and drag a Meter
-  to another place, in the Bar or the window; or switch it on in the Window
-  menu.
+  to another place, in the Bar or the window; or switch it on in a Meter's
+  right-click menu (on macOS also in the Window menu).
 - **Multiple displays**: each window remembers its display and comes back to
   it.
 

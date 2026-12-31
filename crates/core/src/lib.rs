@@ -1191,6 +1191,10 @@ impl AppCore {
             stored.check_for_updates = app.check_for_updates;
             self.presets.save_settings();
         }
+        // Each move is a step of its own, however quickly they follow.
+        if matches!(event, MoveMeter { .. }) {
+            self.history.end_step();
+        }
         self.handle_event(event, now);
         if let Some(kind) = record {
             let current = self.snapshot();
@@ -2825,6 +2829,12 @@ impl AppCore {
         let index = match (0..self.meters.len()).find(|i| !used.contains(i)) {
             Some(i) => {
                 self.meters[i] = slot;
+                // A Pop-out that came after the old one didn't after this one.
+                for pop_out in &mut self.layout.pop_outs {
+                    if let Some(after) = &mut pop_out.after {
+                        after.retain(|&m| m != i);
+                    }
+                }
                 i
             }
             None => {

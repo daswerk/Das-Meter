@@ -19,17 +19,18 @@ fn noise(frames: usize, level: f32) -> Vec<f32> {
 
 /// A steep low-pass (windowed sinc), as an encoder's.
 fn low_pass(stereo: &[f32], rate: u32, cutoff: f32) -> Vec<f32> {
-    const TAPS: i32 = 401;
+    // As steep in Hz at every rate.
+    let count = (401 * (rate as i32 / 96_000).max(1)) | 1;
     let f = cutoff / rate as f32;
-    let taps: Vec<f32> = (0..TAPS)
+    let taps: Vec<f32> = (0..count)
         .map(|i| {
-            let n = (i - TAPS / 2) as f32;
+            let n = (i - count / 2) as f32;
             let sinc = if n == 0.0 {
                 2.0 * f
             } else {
                 (std::f32::consts::TAU * f * n).sin() / (std::f32::consts::PI * n)
             };
-            let x = std::f32::consts::TAU * i as f32 / (TAPS - 1) as f32;
+            let x = std::f32::consts::TAU * i as f32 / (count - 1) as f32;
             sinc * (0.42 - 0.5 * x.cos() + 0.08 * (2.0 * x).cos())
         })
         .collect();
@@ -58,7 +59,7 @@ fn reading(audio: &[f32], rate: u32) -> QualityReading {
 
 #[test]
 fn full_range_audio_has_no_cut_off() {
-    for rate in [44_100, 48_000, 96_000] {
+    for rate in [44_100, 48_000, 96_000, 192_000] {
         let r = reading(&noise(rate as usize * 4, 0.3), rate);
         assert_eq!((r.verdict, r.cutoff), (Verdict::NoCutOff, None), "{rate}");
         assert_eq!(r.levels.len(), dasmeter_analysis::quality::LEVEL_POINTS);
@@ -69,6 +70,13 @@ fn full_range_audio_has_no_cut_off() {
 fn a_cut_off_is_measured_and_read_as_lossy() {
     let audio = noise(44_100 * 4, 0.3);
     for (hz, verdict) in [
+        // LAME at 64 kbps.
+        (
+            11_000.0,
+            Verdict::Lossy {
+                like_kbps: (32, 96),
+            },
+        ),
         (
             16_000.0,
             Verdict::Lossy {
@@ -103,14 +111,21 @@ fn a_cut_off_is_measured_and_read_as_lossy() {
 
 #[test]
 fn audio_raised_from_a_lower_rate_is_told() {
-    let r = reading(&low_pass(&noise(96_000 * 4, 0.3), 96_000, 21_200.0), 96_000);
-    assert_eq!(
-        r.verdict,
-        Verdict::Upsampled {
-            from: 44_100,
-            or_lower: false
-        }
-    );
+    for (from, cutoff, rate) in [
+        (44_100, 21_200.0, 96_000),
+        (44_100, 21_200.0, 192_000),
+        (96_000, 46_500.0, 192_000),
+    ] {
+        let audio = low_pass(&noise(rate as usize * 4, 0.3), rate, cutoff);
+        assert_eq!(
+            reading(&audio, rate).verdict,
+            Verdict::Upsampled {
+                from,
+                or_lower: false
+            },
+            "{from} to {rate}"
+        );
+    }
 }
 
 #[test]

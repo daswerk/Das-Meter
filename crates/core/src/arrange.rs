@@ -21,7 +21,7 @@ pub(crate) struct Arranging {
 }
 
 /// Where the dragged Meter would land.
-struct Drop {
+struct Landing {
     onto: usize,
     place: Place,
     /// The part of the window it would take, to show it.
@@ -84,7 +84,7 @@ impl AppCore {
         };
         let landing = self.landing(meter, window, at);
         self.changed = true;
-        if let Some(Drop { onto, place, .. }) = landing {
+        if let Some(Landing { onto, place, .. }) = landing {
             self.handle(Event::MoveMeter { meter, onto, place }, now);
         }
         true
@@ -92,7 +92,7 @@ impl AppCore {
 
     /// Where `meter` would land, let go at `at`: nowhere outside its window,
     /// or where it wouldn't move.
-    fn landing(&self, meter: usize, window: WindowKey, at: [f32; 2]) -> Option<Drop> {
+    fn landing(&self, meter: usize, window: WindowKey, at: [f32; 2]) -> Option<Landing> {
         if window != self.arranged_window() {
             return None;
         }
@@ -117,7 +117,7 @@ impl AppCore {
             LayoutMode::Bar => self.layout.clone().move_meter(meter, onto, place),
             LayoutMode::Window => self.window.clone().move_meter(meter, onto, place),
         };
-        moves.then(|| Drop {
+        moves.then(|| Landing {
             onto,
             place,
             frame: place.part_of(frame),

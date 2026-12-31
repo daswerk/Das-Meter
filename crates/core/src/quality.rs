@@ -42,6 +42,8 @@ pub struct FileFormat {
 pub struct FileCheck {
     /// The file's name, with its extension.
     pub name: String,
+    /// The file itself: others may have the same name.
+    pub path: std::path::PathBuf,
     pub state: FileCheckState,
 }
 
@@ -120,6 +122,24 @@ fn findings(
     }
 }
 
+fn low_rate(reading: &QualityReading, facts: String) -> Findings {
+    findings(
+        Tone::Doubtful,
+        "Low sample rate",
+        format!("Nothing above {}", khz(reading.sample_rate as f32 / 2.0)),
+        facts,
+    )
+}
+
+fn too_few_highs(facts: String) -> Findings {
+    findings(
+        Tone::Neutral,
+        "Can't tell",
+        "Too few highs in this music",
+        facts,
+    )
+}
+
 /// What the live reading says.
 pub fn live_findings(reading: &QualityReading) -> Findings {
     let bits = match reading.bits {
@@ -135,24 +155,14 @@ pub fn live_findings(reading: &QualityReading) -> Findings {
             "Play a few seconds, or drop a file here",
             facts,
         ),
-        Verdict::TooFewHighs => findings(
-            Tone::Neutral,
-            "Can't tell",
-            "Too few highs in this music",
-            facts,
-        ),
+        Verdict::TooFewHighs => too_few_highs(facts),
         Verdict::NoCutOff => findings(
             Tone::Good,
             "No sign of lossy",
             "The highs aren't cut off",
             facts,
         ),
-        Verdict::LowRate => findings(
-            Tone::Doubtful,
-            "Low sample rate",
-            format!("Nothing above {}", khz(reading.sample_rate as f32 / 2.0)),
-            facts,
-        ),
+        Verdict::LowRate => low_rate(reading, facts),
         Verdict::MaybeLossy => findings(
             Tone::Doubtful,
             "Maybe lossy",
@@ -192,11 +202,22 @@ impl FileFormat {
         facts += &format!(" · {}", rate(reading.sample_rate));
         if let Some(bits) = self.bits.filter(|_| self.lossless) {
             facts += &format!(" · {bits}-bit{}", if self.float { " float" } else { "" });
+            if let Some(used) = self.padded(reading) {
+                facts += &format!(" (really {used})");
+            }
         }
         if let Some(kbps) = self.kbps {
             facts += &format!(" · {kbps} kbps");
         }
         facts
+    }
+
+    /// The bits really used, where 16 or fewer are stored as more.
+    fn padded(&self, reading: &QualityReading) -> Option<u8> {
+        match (self.bits, reading.bits) {
+            (Some(stored), Some(BitDepth::Bits(used))) if used <= 16 && stored > 16 => Some(used),
+            _ => None,
+        }
     }
 
     /// What someone who sees the file takes it for: "WAV", "FLAC", "ALAC".
@@ -231,9 +252,15 @@ pub fn file_findings(format: &FileFormat, reading: &QualityReading) -> Findings 
                 Tone::Bad,
                 format!("Not a real {called}"),
                 format!(
-                    "Was lossy before: cut off at {}, like MP3 or AAC at {}",
+                    "Was lossy before: cut off at {}, like MP3 or AAC at {}{}",
                     khz(reading.cutoff.unwrap_or_default()),
-                    like(like_kbps)
+                    like(like_kbps),
+                    // Audio raised from a low sample rate ends there too.
+                    if like_kbps.0 < 96 {
+                        ". Or raised from a low sample rate"
+                    } else {
+                        ""
+                    }
                 ),
                 facts,
             );
@@ -259,11 +286,7 @@ pub fn file_findings(format: &FileFormat, reading: &QualityReading) -> Findings 
         }
         _ => {}
     }
-    if let (Some(stored), Some(BitDepth::Bits(used))) = (format.bits, reading.bits)
-        && used < stored
-        && used <= 16
-        && stored > 16
-    {
+    if let (Some(stored), Some(used)) = (format.bits, format.padded(reading)) {
         return findings(
             Tone::Doubtful,
             format!("Really {used}-bit"),
@@ -278,24 +301,14 @@ pub fn file_findings(format: &FileFormat, reading: &QualityReading) -> Findings 
             "The highs aren't cut off. Only MP3 or AAC at 256 kbps and up could still hide",
             facts,
         ),
-        Verdict::LowRate => findings(
-            Tone::Doubtful,
-            "Low sample rate",
-            format!("Nothing above {}", khz(reading.sample_rate as f32 / 2.0)),
-            facts,
-        ),
+        Verdict::LowRate => low_rate(reading, facts),
         Verdict::Listening => findings(
             Tone::Neutral,
             "Can't tell",
             "Too short, or too quiet",
             facts,
         ),
-        _ => findings(
-            Tone::Neutral,
-            "Can't tell",
-            "Too few highs in this music",
-            facts,
-        ),
+        _ => too_few_highs(facts),
     }
 }
 
